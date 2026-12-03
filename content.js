@@ -64,6 +64,7 @@
       const [visible, width] = await Promise.all([this.loadSidebarVisibility(), this.loadSidebarWidth()]);
       this.setSidebarWidth(width);
       this.setSidebarVisible(visible, { focus: false, persist: false });
+      this.observeComposerLayout();
       this.observePage();
       this.observeTheme();
       this.observePositionChanges();

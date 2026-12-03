@@ -21,7 +21,7 @@ function contrastRatio(foreground, background) {
 
 test('manifest identifies the navigator and only stores extension preferences', () => {
   assert.equal(manifest.name, 'Prompt Outline Navigator');
-  assert.equal(manifest.version, '1.7.0');
+  assert.equal(manifest.version, '1.7.1');
   assert.equal(manifest.author, 'ten9miq');
   assert.equal(packageJson.author, 'ten9miq');
   assert.equal(packageJson.description, manifest.description);
@@ -101,9 +101,8 @@ test('conversation and composer use ChatGPT content-width variables for wide mod
   assert.match(styles, /--thread-content-max-width:\s*var\(--wide-content-max-width\)\s*!important/);
   assert.match(styles, /--thread-content-width:\s*var\(--wide-content-max-width\)/);
   assert.match(styles, /max-w-app-content.*:is\([\s\S]*data-thread-user-message-navigation-content[\s\S]*max-width:\s*var\(--thread-content-responsive-max-width\)\s*!important/);
-  assert.match(styles, /#thread-bottom-container \[class\*="max-w-\(--thread-content-max-width\)"\]/);
   assert.match(styles, /\[data-markdown-text-style="assistant-message"\][\s\S]*max-width:\s*none\s*!important/);
-  assert.match(styles, /\[data-chatgpt-composer\]\[data-composer-placement="thread"\][\s\S]*max-width:\s*var\(--wide-content-max-width\)\s*!important/);
+  assert.match(styles, /\[data-chatgpt-toc-composer-width\] \{[\s\S]*?max-width:\s*var\(--wide-content-max-width\)\s*!important/);
   assert.doesNotMatch(styles, /body\s*>\s*div\s*>\s*div\.flex/);
 });
 

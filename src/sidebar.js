@@ -15,6 +15,124 @@
     createPinIcon
   } = shared;
 
+  const COMPOSER_WIDTH_ATTRIBUTE = 'data-chatgpt-toc-composer-width';
+  const COMPOSER_PANE = 'main,[role="main"],aside,[role="complementary"],nav,dialog,[role="dialog"],[role="alertdialog"],[data-app-action-timeline-scroll],[data-app-shell-focus-area],[data-app-shell-frame],.chatgpt-toc-app-root';
+  const SIDE_PANEL = 'aside,nav,[role="navigation"],[role="complementary"],[data-app-shell-left-panel-appearance],[data-app-shell-right-panel]';
+  const POPUP = 'dialog,[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[popover]';
+  const COMPOSER_CONTROL = 'textarea,input[type="text"],input[type="submit"],[contenteditable="true"],[contenteditable="plaintext-only"],[role="textbox"],button,[role="button"]';
+  const EDGE_TOLERANCE = 1;
+
+  function setComposerWidth(roots, width) {
+    for (const element of roots) {
+      if (width === null) element.removeAttribute(COMPOSER_WIDTH_ATTRIBUTE);
+      else if (element.getAttribute(COMPOSER_WIDTH_ATTRIBUTE) !== width) {
+        element.setAttribute(COMPOSER_WIDTH_ATTRIBUTE, width);
+      }
+    }
+  }
+
+  function composerControlsAreReachable(composer) {
+    const popup = composer.closest(POPUP);
+    for (const control of composer.querySelectorAll(COMPOSER_CONTROL)) {
+      const box = control.getBoundingClientRect();
+      const top = Math.max(0, box.top);
+      const bottom = Math.min(document.documentElement.clientHeight, box.bottom);
+      const style = getComputedStyle(control);
+      if (box.width < 1 || bottom <= top || style.visibility !== 'visible' ||
+          (style.pointerEvents === 'none' && control.matches(':disabled,[aria-disabled="true"]'))) continue;
+      const y = (top + bottom) / 2;
+      const inset = Math.min(8, box.width / 2);
+      const xs = control.matches('button,[role="button"],input[type="submit"]')
+        ? [(box.left + box.right) / 2]
+        : [box.left + inset, (box.left + box.right) / 2, box.right - inset];
+      for (const x of xs) {
+        const hit = document.elementsFromPoint(x, y).find((element) => {
+          // An unrelated popup can temporarily cover a composer at any width.
+          const layer = element.closest(POPUP);
+          return !layer || layer === popup || composer.contains(layer);
+        });
+        if (!control.contains(hit)) return false;
+      }
+    }
+    return true;
+  }
+
+  function measureComposer(composer, pane, roots, panels) {
+    const viewport = window.visualViewport;
+    const leftEdge = viewport?.offsetLeft ?? 0;
+    const rightEdge = leftEdge + (viewport?.width ?? document.documentElement.clientWidth);
+    const box = composer.getBoundingClientRect();
+    const boundary = pane.getBoundingClientRect();
+    let left = Math.max(boundary.left, leftEdge);
+    let right = Math.min(boundary.right, rightEdge);
+    const center = (left + right) / 2;
+    const popup = composer.closest(POPUP);
+    for (const panel of panels) {
+      if (panel.contains(composer) || composer.contains(panel) || panel.closest(POPUP) !== popup) continue;
+      const bounds = panel.getBoundingClientRect();
+      const style = getComputedStyle(panel);
+      if (!bounds.width || bounds.bottom <= box.top || bounds.top >= box.bottom ||
+          style.visibility !== 'visible' || style.opacity === '0') continue;
+      // Only lanes on either side of the pane constrain its horizontal span.
+      if (bounds.right <= center) left = Math.max(left, bounds.right);
+      if (bounds.left >= center) right = Math.min(right, bounds.left);
+    }
+    // Overflow clipping can be tighter than the semantic conversation pane.
+    for (let parent = composer.parentElement; parent && parent !== pane; parent = parent.parentElement) {
+      if (roots.includes(parent) || !/^(auto|clip|hidden|scroll)$/.test(getComputedStyle(parent).overflowX)) continue;
+      const clip = parent.getBoundingClientRect();
+      if (!clip.width) continue;
+      left = Math.max(left, clip.left);
+      right = Math.min(right, clip.right);
+    }
+    const boxes = roots.map((root) => root === composer ? box : root.getBoundingClientRect());
+    return {
+      left: Math.min(...boxes.map((rect) => rect.left)),
+      right: Math.max(...boxes.map((rect) => rect.right)),
+      width: Math.max(...boxes.map((rect) => rect.width)),
+      leftLimit: left,
+      rightLimit: right
+    };
+  }
+
+  function composerFits(box) {
+    return box.rightLimit > box.leftLimit && box.width > 0 &&
+      box.left >= box.leftLimit - EDGE_TOLERANCE && box.right <= box.rightLimit + EDGE_TOLERANCE;
+  }
+
+  function fitComposerWidth(composer, pane, roots, panels) {
+    if (!pane) {
+      setComposerWidth(roots, null);
+      return;
+    }
+    const measure = () => measureComposer(composer, pane, roots, panels);
+    setComposerWidth(roots, '');
+    const wide = measure();
+    if (composerFits(wide) && composerControlsAreReachable(composer)) return;
+    setComposerWidth(roots, null);
+    if (composerFits(wide) || !CSS.supports('width: attr(data-chatgpt-toc-composer-width px)')) return;
+    const native = measure();
+    if (!composerFits(native) || wide.width <= native.width) return;
+    // Infer how each edge moves with width, then validate the actual result.
+    let fraction = 1;
+    const leftOverflow = wide.leftLimit - wide.left;
+    const rightOverflow = wide.right - wide.rightLimit;
+    if (leftOverflow > EDGE_TOLERANCE) {
+      const movement = native.left - wide.left;
+      if (movement <= 0) return;
+      fraction = Math.min(fraction, 1 - leftOverflow / movement);
+    }
+    if (rightOverflow > EDGE_TOLERANCE) {
+      const movement = wide.right - native.right;
+      if (movement <= 0) return;
+      fraction = Math.min(fraction, 1 - rightOverflow / movement);
+    }
+    const cap = Math.floor(native.width + fraction * (wide.width - native.width));
+    if (cap < native.width - EDGE_TOLERANCE) return;
+    setComposerWidth(roots, String(cap));
+    if (!composerFits(measure()) || !composerControlsAreReachable(composer)) setComposerWidth(roots, null);
+  }
+
   const sidebarMethods = {
     createSidebar() {
       this.sidebar = document.createElement('aside');
@@ -67,6 +185,7 @@
       const value = `${this.sidebarTop}px`;
       if (this.sidebar.style.getPropertyValue('--chatgpt-toc-top-offset') !== value) {
         this.sidebar.style.setProperty('--chatgpt-toc-top-offset', value);
+        this.scheduleComposerLayout();
       }
     },
 
@@ -142,6 +261,7 @@
       const value = `${applied}px`;
       if (document.documentElement.style.getPropertyValue('--chatgpt-toc-width') !== value) {
         document.documentElement.style.setProperty('--chatgpt-toc-width', value);
+        this.scheduleComposerLayout();
       }
       this.resizeHandle.setAttribute('aria-valuenow', String(applied));
       this.resizeHandle.setAttribute('aria-valuemin', String(Math.min(160, applied)));
@@ -272,10 +392,10 @@
       }
       const source = shared.findTocSource(document);
       const kind = source?.kind || (this.sourcePath === pathname ? this.source?.kind : null);
-      this.refreshComposerWidthRoots();
       // Keep scoped conversation/composer styles active even when an editor
       // becomes the TOC source or the conversation DOM is temporarily absent.
       document.body.classList.add('chatgpt-toc-wide');
+      this.scheduleComposerLayout();
       // Width changes belong to Gemini's regular chat pane, not notebooks or
       // immersive editors. Keep them independent of the outline's visibility.
       document.body.classList.toggle('chatgpt-toc-gemini-wide',
@@ -303,28 +423,63 @@
       this.refreshAppRoot();
     },
 
+    observeComposerLayout() {
+      if (globalThis.location?.hostname === 'gemini.google.com') return;
+      const schedule = () => this.scheduleComposerLayout();
+      this.composerResizeObserver = new ResizeObserver(schedule);
+      window.visualViewport?.addEventListener('resize', schedule, { passive: true });
+      window.visualViewport?.addEventListener('scroll', schedule, { passive: true });
+      document.addEventListener('scroll', schedule, { capture: true, passive: true });
+      for (const type of ['transitionend', 'transitioncancel', 'animationend', 'animationcancel']) {
+        document.addEventListener(type, schedule, true);
+      }
+    },
+
+    scheduleComposerLayout() {
+      if (globalThis.location?.hostname === 'gemini.google.com' || this.composerLayoutFrame != null) return;
+      this.composerLayoutFrame = requestAnimationFrame(() => {
+        this.composerLayoutFrame = null;
+        this.refreshComposerWidthRoots();
+      });
+    },
+
     refreshComposerWidthRoots() {
+      const composers = [...document.querySelectorAll(SELECTORS.composer)].filter((composer) =>
+        composer.getBoundingClientRect().width > 0 &&
+        !composer.closest('[hidden],[aria-hidden="true"],[inert],nav,#chatgpt-toc-sidebar') &&
+        getComputedStyle(composer).visibility === 'visible'
+      );
       const roots = new Set();
-      for (const composer of document.querySelectorAll(SELECTORS.composer)) {
-        if (composer.getBoundingClientRect().width === 0 ||
-            composer.closest('[hidden],[aria-hidden="true"],[inert],nav,#chatgpt-toc-sidebar')) continue;
-        roots.add(composer);
+      const panels = [...document.querySelectorAll(SIDE_PANEL)];
+      const observed = new Set(panels);
+      const groups = [];
+      for (const composer of composers) {
+        const pane = composer.parentElement.closest(COMPOSER_PANE);
+        observed.add(composer);
+        if (pane) observed.add(pane);
+        const group = [composer];
         // Lift all nested content caps within this pane, independently of the
         // current route, composer placement, or generated utility class names.
-        // Leave pane boundaries and unrelated controls at their native width.
-        for (let element = composer.parentElement; element && element !== document.body; element = element.parentElement) {
-          if (element.matches('main,[role="main"],aside,[role="complementary"],nav,dialog,[role="dialog"],[role="alertdialog"],[data-app-shell-focus-area],[data-app-shell-frame],.chatgpt-toc-app-root')) break;
+        for (let element = composer.parentElement; pane && element !== pane; element = element.parentElement) {
+          if (composers.some((other) => other !== composer && element.contains(other))) break;
           const style = getComputedStyle(element);
           if (style.display !== 'contents' && style.maxWidth !== 'none' && style.maxWidth !== '100%' &&
-              element.getBoundingClientRect().width > 0) roots.add(element);
+              element.getBoundingClientRect().width > 0) group.push(element);
         }
+        group.forEach((element) => roots.add(element));
+        groups.push({ composer, pane, group });
       }
       this.composerWidthRoots?.forEach((element) => {
-        if (!roots.has(element)) element.classList.remove('chatgpt-toc-composer-width-root');
+        if (!roots.has(element)) element.removeAttribute(COMPOSER_WIDTH_ATTRIBUTE);
       });
-      roots.forEach((element) => {
-        if (!element.classList.contains('chatgpt-toc-composer-width-root')) element.classList.add('chatgpt-toc-composer-width-root');
+      for (const { composer, pane, group } of groups) fitComposerWidth(composer, pane, group, panels);
+      this.composerObservedElements?.forEach((element) => {
+        if (!observed.has(element)) this.composerResizeObserver?.unobserve(element);
       });
+      observed.forEach((element) => {
+        if (!this.composerObservedElements?.has(element)) this.composerResizeObserver?.observe(element);
+      });
+      this.composerObservedElements = observed;
       this.composerWidthRoots = roots;
     },
 
