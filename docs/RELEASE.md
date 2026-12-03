@@ -1,6 +1,18 @@
-# Release 1.7.0 / Gemini対応のリリース準備
+# Releases / リリース
 
-Updated on **2026-10-24**. Status: **GitHub release published; Chrome Web Store 1.7.0 submitted and awaiting review**.
+## Version 1.7.1 / ChatGPT入力欄の重なり修正
+
+This patch limits composer widening when a ChatGPT side panel occupies part of the pane and restores the site's width when the editor or buttons would be obstructed. It covers the initial and conversation composers. Host access and extension permissions are unchanged.
+
+ChatGPTのサイドパネルと入力欄が重なるときは拡幅を制限し、編集欄やボタンが覆われる場合はサイト標準の幅に戻します。初回入力欄と会話中の入力欄が対象です。対象サイトと拡張機能の権限は従来どおりです。
+
+- Build and verify the formal ZIP with `npm run package:store`. The script runs the tests and checks each ZIP entry and its hash against the manifest-derived source files.
+- Publish `dist/prompt-outline-navigator-1.7.1-chrome-web-store.zip` and its SHA-256 checksum with the [GitHub release](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.7.1). Submit that same ZIP to the [existing Chrome Web Store listing](https://chromewebstore.google.com/detail/prompt-outline-navigator/nleamodjnjbpcemdbcemfpbaelkkmmpe) with publication after review approval.
+- 審査で動作を確認する場合は、サイドパネルを開閉したりウィンドウ幅を変えたりして、入力欄とボタンを操作できることを確認します。公開版はストアの商品ページで確認できます。
+
+## Version 1.7.0 release record / Gemini対応のリリース記録
+
+The section below records the 2026-10-24 submission. Version 1.7.0 was later confirmed publicly available on the Chrome Web Store before the 1.7.1 update.
 
 Gemini対応を含む正式リリース用の版数は`1.7.0`です。機能コミットでは1.6.3を維持し、完成したbranchのローカルmain統合直前の版数準備で一度だけ1.7.0へ更新したものです。公開済み`v1.6.3`のChatGPT向け成果物は上書きしません。過去の版数・ハッシュ・公開経過は[1.6.3の過去記録](RELEASE_1.6.3.md)に保存しています。
 

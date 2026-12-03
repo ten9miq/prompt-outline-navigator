@@ -6,7 +6,7 @@ ChatGPTとGeminiの会話に、リアルタイムで更新される目次とナ�
 
 Prompt Outline Navigatorは独立したプロジェクトであり、OpenAIやGoogleとの提携や、両社による承認を受けたものではありません。
 
-**リリース：** Gemini対応を含む[v1.7.0](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.7.0)をGitHubで公開しました。正式ZIPとチェックサムを添付済みです。2026-10-24にChromeウェブストアへ1.7.0を提出し、現在は審査待ちです。ストアの公開済みバージョンは引き続き1.6.3です。
+**最新リリース** · [v1.7.1](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.7.1)では、ChatGPTの入力欄がサイドパネルと重なる問題を修正しました。GitHubのリリースにはZIPとSHA-256チェックサムを添付しています。
 
 [プライバシーポリシー](PRIVACY.ja.md)
 
@@ -94,7 +94,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-store-package.
 
 掲載原稿、プライバシー申告、個人情報を含まないサンプル画像と公開前の手順は[公開準備](docs/RELEASE.md)を参照してください。サンプル画像は`node scripts/capture-store-screenshots.js`で再生成できます。
 
-公開済みの[v1.6.3リリース](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.6.3)はChatGPTの保持済み履歴への移動を修正したものです。当時のZIPは`dist/prompt-outline-navigator-1.6.3-chrome-web-store.zip`で、Gemini対応は別の[v1.7.0](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.7.0)で公開しています。Gemini更新版には`1.7.0`を使います。正式ZIPと残りの公開手順は[リリース準備](docs/RELEASE.md)を参照してください。[1.6.2リリース](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.6.2)では目次の検出・部分修正・メッセージ識別・仮想化履歴の扱いを改善しました。
+[v1.7.0](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.7.0)でGeminiに対応しました。[v1.6.3](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.6.3)ではChatGPTの保持済み履歴への移動を修正しました。[v1.6.2](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.6.2)では目次の検出・部分修正・メッセージ識別・仮想化履歴の扱いを改善しました。
 
 前版`1.6.0`では、所有者の依頼により検証済みのストア用ZIPを準備しました。ZIPは`dist/prompt-outline-navigator-1.6.0-chrome-web-store.zip`です。[GitHubリリース](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.6.0)からダウンロードできます。Chromeウェブストアへの提出は別途行います。
 

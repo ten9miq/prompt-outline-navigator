@@ -6,7 +6,7 @@ A live table-of-contents and navigation sidebar for ChatGPT and Gemini conversat
 
 Prompt Outline Navigator is an independent project and is not affiliated with or endorsed by OpenAI or Google.
 
-**Release:** Gemini support is available in [v1.7.0](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.7.0). The GitHub release includes the formal ZIP and checksum. Version 1.7.0 was submitted to the Chrome Web Store on 2026-10-24 and is awaiting review; the currently published store version remains 1.6.3.
+**Latest release** · [v1.7.1](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.7.1) fixes ChatGPT composer overlap with side panels. The GitHub release includes the ZIP and its SHA-256 checksum.
 
 [Privacy Policy](PRIVACY.md)
 
@@ -94,7 +94,7 @@ The script runs `npm run build` (JavaScript syntax checks, unit and browser test
 
 See [release preparation](docs/RELEASE.md) for listing drafts, privacy declarations, safe sample screenshots and final submission steps. Regenerate the sample screenshots with `node scripts/capture-store-screenshots.js`.
 
-The published [v1.6.3 release](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.6.3) contains the ChatGPT cached-history navigation fix. Its original ZIP is `dist/prompt-outline-navigator-1.6.3-chrome-web-store.zip`; Gemini support is available separately in [v1.7.0](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.7.0). The Gemini update uses `1.7.0`. See [release preparation](docs/RELEASE.md) for its formal ZIP and remaining publication steps. The [1.6.2 release](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.6.2) improved outline discovery, partial writing revisions, message identity and virtualized-history handling.
+[v1.7.0](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.7.0) added Gemini support. [v1.6.3](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.6.3) fixed ChatGPT cached-history navigation. [v1.6.2](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.6.2) improved outline discovery, partial writing revisions, message identity and virtualized-history handling.
 
 The previous version `1.6.0` and its verified store package were prepared at the owner's request. The ZIP is `dist/prompt-outline-navigator-1.6.0-chrome-web-store.zip`. See the [GitHub release](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.6.0) for downloads; Chrome Web Store submission is separate.
 
