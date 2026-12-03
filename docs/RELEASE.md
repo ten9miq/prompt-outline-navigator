@@ -7,8 +7,11 @@ This patch limits composer widening when a ChatGPT side panel occupies part of t
 ChatGPTのサイドパネルと入力欄が重なるときは拡幅を制限し、編集欄やボタンが覆われる場合はサイト標準の幅に戻します。初回入力欄と会話中の入力欄が対象です。対象サイトと拡張機能の権限は従来どおりです。
 
 - Build and verify the formal ZIP with `npm run package:store`. The script runs the tests and checks each ZIP entry and its hash against the manifest-derived source files.
-- Publish `dist/prompt-outline-navigator-1.7.1-chrome-web-store.zip` and its SHA-256 checksum with the [GitHub release](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.7.1). Submit that same ZIP to the [existing Chrome Web Store listing](https://chromewebstore.google.com/detail/prompt-outline-navigator/nleamodjnjbpcemdbcemfpbaelkkmmpe) with publication after review approval.
 - 審査で動作を確認する場合は、サイドパネルを開閉したりウィンドウ幅を変えたりして、入力欄とボタンを操作できることを確認します。公開版はストアの商品ページで確認できます。
+
+The [GitHub release](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.7.1) was published on 2026-12-03 from merge commit `692c1a0` with the formal ZIP and its [SHA-256 checksum](../dist/prompt-outline-navigator-1.7.1-chrome-web-store.zip.sha256). The same ZIP was submitted to the [existing Chrome Web Store listing](https://chromewebstore.google.com/detail/prompt-outline-navigator/nleamodjnjbpcemdbcemfpbaelkkmmpe) on 2026-12-03 with automatic publication after approval. The developer dashboard confirmed the submission was pending review.
+
+2026年12月3日に、マージコミット `692c1a0` をタグ付けしてZIPとチェックサムをGitHubで公開しました。同じZIPをChromeウェブストアへ提出し、承認後に自動公開する設定で審査待ちになったことを確認しました。
 
 ## Version 1.7.0 release record / Gemini対応のリリース記録
 
