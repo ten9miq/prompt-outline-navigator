@@ -802,7 +802,7 @@ test('initial composer widens independently of TOC and survives first-message re
   });
   await expect(page.locator('#chatgpt-toc-sidebar')).not.toHaveAttribute('hidden');
   expect(await page.evaluate(() => document.body.classList.contains('chatgpt-toc-wide'))).toBe(true);
-  expect(await page.locator('#first-message-composer').evaluate((e) => getComputedStyle(e).getPropertyValue('--thread-content-max-width'))).toContain('min(80vw');
+  await expect(page.locator('#first-message-composer')).toHaveAttribute('data-chatgpt-toc-composer-width', '');
 });
 
 test('shared composer markers widen Work and unfamiliar placements through nested caps', async ({ page }) => {
@@ -836,16 +836,16 @@ test('shared composer markers widen Work and unfamiliar placements through neste
   await composer.evaluate((e) => { e.removeAttribute('data-composer-placement'); });
   await expect.poll(width).toBe(920);
   expect(await page.locator('#unrelated-setting').evaluate((e) => e.getBoundingClientRect().width)).toBe(300);
-  await expect(page.locator('#shared-composer-pane nav .chatgpt-toc-composer-width-root')).toHaveCount(0);
-  await expect(page.locator('#shared-composer-pane')).not.toHaveClass(/chatgpt-toc-composer-width-root/);
+  await expect(page.locator('#shared-composer-pane nav [data-chatgpt-toc-composer-width]')).toHaveCount(0);
+  await expect(page.locator('#shared-composer-pane')).not.toHaveAttribute('data-chatgpt-toc-composer-width');
   // Removing the last semantic marker restores the native caps.
   await composer.evaluate((e) => { e.removeAttribute('data-thread-find-composer'); });
-  await expect(page.locator('#shared-composer-pane .chatgpt-toc-composer-width-root')).toHaveCount(0);
+  await expect(page.locator('#shared-composer-pane [data-chatgpt-toc-composer-width]')).toHaveCount(0);
   await expect.poll(width).toBe(632);
   await composer.evaluate((e) => { e.setAttribute('data-thread-find-composer', 'true'); });
   await expect.poll(width).toBe(920);
   await page.locator('#shared-composer-pane').evaluate((e) => { e.hidden = true; });
-  await expect(page.locator('#shared-composer-pane .chatgpt-toc-composer-width-root')).toHaveCount(0);
+  await expect(page.locator('#shared-composer-pane [data-chatgpt-toc-composer-width]')).toHaveCount(0);
 });
 
 test('multiple composer panes lift local caps without changing dialog boundaries', async ({ page }) => {
@@ -864,10 +864,122 @@ test('multiple composer panes lift local caps without changing dialog boundaries
   for (const [id, width] of [['first-pane', 420], ['second-pane', 500]]) {
     await expect.poll(() => page.locator(`#${id} form`).evaluate((e) => e.getBoundingClientRect().width)).toBe(width);
     expect(await page.locator(`#${id}`).evaluate((e) => e.getBoundingClientRect().width)).toBe(width);
-    await expect(page.locator(`#${id}`)).not.toHaveClass(/chatgpt-toc-composer-width-root/);
+    await expect(page.locator(`#${id}`)).not.toHaveAttribute('data-chatgpt-toc-composer-width');
   }
   await page.locator('#first-pane').evaluate((e) => { e.remove(); });
   await expect.poll(() => page.locator('#second-pane form').evaluate((e) => e.getBoundingClientRect().width)).toBe(500);
+});
+
+test('composer stays reachable when a panel opens and its wrapper moves without resizing', async ({ page }) => {
+  await page.setViewportSize({ width: 1645, height: 900 });
+  await openConversationFixture(page);
+  await expect(page.locator('#results')).toHaveClass(/\bpass\b/);
+  await page.evaluate(() => {
+    const app = document.getElementById('app');
+    app.style.position = 'relative';
+    const style = document.createElement('style');
+    style.textContent = '#guard-shift.shifted { transform: translateX(-140px) }';
+    app.append(style);
+    const layout = document.createElement('div');
+    layout.innerHTML = `
+      <aside style="position:absolute;inset:0 auto 0 0;width:290px;z-index:1;background:#ccc"></aside>
+      <main id="guard-pane" style="position:absolute;inset:0 0 0 290px;max-width:none;padding:0">
+        <div id="guard-shift" style="position:absolute;inset:auto 0 30px;transition:transform 120ms">
+          <div id="guard-backdrop" style="box-sizing:border-box;width:100%;max-width:808px;margin:auto;padding:20px">
+            <form data-chatgpt-composer style="box-sizing:border-box;width:100%;display:flex;gap:8px">
+              <div contenteditable="true" style="flex:1;min-height:36px"></div>
+              <button type="submit">Send</button>
+            </form>
+          </div>
+        </div>
+        <aside id="guard-right" hidden style="position:absolute;inset:0 0 0 auto;width:80px;z-index:1;background:#ccc"></aside>
+      </main>`;
+    app.append(layout);
+  });
+  const pane = page.locator('#guard-pane');
+  const composer = pane.locator('form');
+  const shift = pane.locator('#guard-shift');
+  const right = pane.locator('#guard-right');
+  const marker = 'data-chatgpt-toc-composer-width';
+  const checkGeometry = () => composer.evaluate((form) => {
+    const backdrop = form.parentElement.getBoundingClientRect();
+    const pane = form.closest('main');
+    const span = pane.getBoundingClientRect();
+    const panel = pane.querySelector('aside');
+    const right = panel.hidden ? span.right : panel.getBoundingClientRect().left;
+    return backdrop.left >= span.left - 1 && backdrop.right <= right + 1;
+  });
+  const checkControls = async () => {
+    expect(await checkGeometry()).toBe(true);
+    await composer.locator('[contenteditable]').click({ position: { x: 8, y: 16 } });
+    await expect(composer.locator('[contenteditable]')).toBeFocused();
+    await composer.getByRole('button', { name: 'Send' }).click({ trial: true });
+  };
+  await expect(composer).toHaveAttribute(marker, '');
+  const wide = await composer.boundingBox();
+  const shiftBefore = await shift.boundingBox();
+  await checkControls();
+
+  await right.evaluate((panel) => { panel.hidden = false; });
+  await expect(composer).toHaveAttribute(marker, /^\d+$/);
+  expect((await composer.boundingBox()).width).toBeLessThan(wide.width);
+  await checkControls();
+  await right.evaluate((panel) => { panel.hidden = true; });
+  await expect(composer).toHaveAttribute(marker, '');
+
+  await shift.evaluate((wrapper) => { wrapper.classList.add('shifted'); });
+  await expect.poll(async () => Math.round((await shift.boundingBox()).x)).toBe(Math.round(shiftBefore.x - 140));
+  expect((await shift.boundingBox()).width).toBe(shiftBefore.width);
+  await expect(composer).toHaveAttribute(marker, /^\d+$/);
+  expect((await composer.boundingBox()).width).toBeGreaterThan(768);
+  await checkControls();
+
+  await shift.evaluate((wrapper) => { wrapper.classList.remove('shifted'); });
+  await expect.poll(async () => Math.round((await shift.boundingBox()).x)).toBe(Math.round(shiftBefore.x));
+  await expect(composer).toHaveAttribute(marker, '');
+  expect((await composer.boundingBox()).width).toBe(wide.width);
+});
+
+test('composer restores its native width when its pane or control hit targets are uncertain', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openConversationFixture(page);
+  await expect(page.locator('#results')).toHaveClass(/\bpass\b/);
+  const groups = page.locator('.toc-group');
+  const groupCount = await groups.count();
+  await page.evaluate(() => {
+    const root = document.createElement('div');
+    root.id = 'guard-native';
+    root.style.cssText = 'max-width:460px;width:100%;margin:auto';
+    root.innerHTML = '<form data-thread-find-composer style="width:100%;height:56px"><textarea style="display:block;width:100%;height:100%;box-sizing:border-box"></textarea></form>';
+    document.body.append(root);
+  });
+  const form = page.locator('#guard-native form');
+  const marker = 'data-chatgpt-toc-composer-width';
+  await expect(form).not.toHaveAttribute(marker);
+  expect((await form.boundingBox()).width).toBe(460);
+
+  await page.evaluate(() => {
+    const main = document.querySelector('main');
+    main.style.cssText = 'max-width:none;padding:0';
+    main.prepend(document.getElementById('guard-native'));
+  });
+  await expect(form).toHaveAttribute(marker, '');
+  const wide = await form.boundingBox();
+  expect(wide.width).toBe(1000);
+  await page.evaluate(({ x, y, height }) => {
+    const overlay = document.createElement('div');
+    overlay.id = 'guard-opaque-overlay';
+    overlay.style.cssText = `position:fixed;z-index:100;left:${x}px;top:${y}px;height:${height}px;width:40px;background:#ccc`;
+    document.body.append(overlay);
+  }, wide);
+  await expect(form).not.toHaveAttribute(marker);
+  expect((await form.boundingBox()).width).toBe(460);
+  await form.locator('textarea').click({ position: { x: 8, y: 16 } });
+  await expect(form.locator('textarea')).toBeFocused();
+  await expect(groups).toHaveCount(groupCount);
+  await page.locator('#guard-opaque-overlay').evaluate((overlay) => { overlay.remove(); });
+  await expect(form).toHaveAttribute(marker, '');
+  expect((await form.boundingBox()).width).toBe(wide.width);
 });
 
 test('embedded editors retain prompts, expose titles and sections, and track edits and remounts', async ({ page }) => {
@@ -1089,6 +1201,7 @@ for (const width of [1280, 1920]) {
       const composerWrapper = createWrapper();
       const composer = document.createElement('form');
       composer.setAttribute('data-chatgpt-composer', '');
+      composer.setAttribute('data-chatgpt-toc-composer-width', '');
       composer.setAttribute('data-composer-placement', 'thread');
       composerWrapper.append(composer);
       footer.append(composerWrapper);

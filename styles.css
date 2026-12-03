@@ -27,14 +27,20 @@ body.chatgpt-toc-open > .chatgpt-toc-app-root [data-app-shell-titlebar="true"] {
 
 /* Shared composer markers cover Chat, Work, and unfamiliar placements.
    JS marks their capped ancestors without widening the surrounding pane. */
-:where(body.chatgpt-toc-wide) .chatgpt-toc-composer-width-root {
+:where(body.chatgpt-toc-wide) [data-chatgpt-toc-composer-width] {
   --wide-content-max-width: var(--chatgpt-toc-content-max-width);
   --thread-content-responsive-max-width: var(--wide-content-max-width);
-  --thread-content-max-width: var(--wide-content-max-width);
+  --thread-content-max-width: var(--wide-content-max-width) !important;
   --thread-content-width: var(--wide-content-max-width);
   min-width: 0 !important;
   width: 100% !important;
   max-width: var(--wide-content-max-width) !important;
+}
+
+@supports (width: attr(data-chatgpt-toc-composer-width px)) {
+  :where(body.chatgpt-toc-wide) [data-chatgpt-toc-composer-width]:not([data-chatgpt-toc-composer-width=""]) {
+    --wide-content-max-width: min(var(--chatgpt-toc-content-max-width), attr(data-chatgpt-toc-composer-width px));
+  }
 }
 
 /* Widen ChatGPT through its content-width variable instead of reshaping its DOM. */
@@ -59,10 +65,7 @@ body.chatgpt-toc-open > .chatgpt-toc-app-root [data-app-shell-titlebar="true"] {
   width: 100% !important;
   max-width: var(--thread-content-responsive-max-width) !important;
 }
-:where(body.chatgpt-toc-wide) [data-conversation-screenshot-content],
-:where(body.chatgpt-toc-wide) #thread-bottom-container [class*="max-w-(--thread-content-max-width)"],
-:where(body.chatgpt-toc-wide) #thread-bottom [class*="max-w-(--thread-content-max-width)"],
-:where(body.chatgpt-toc-wide) [data-thread-scroll-footer="true"] [data-chatgpt-composer][data-composer-placement="thread"] {
+:where(body.chatgpt-toc-wide) [data-conversation-screenshot-content] {
   --thread-content-max-width: var(--wide-content-max-width) !important;
   width: 100% !important;
   max-width: var(--thread-content-max-width) !important;
@@ -79,16 +82,6 @@ body.chatgpt-toc-open > .chatgpt-toc-app-root [data-app-shell-titlebar="true"] {
 :where(body.chatgpt-toc-wide) [data-user-message-bubble="true"] {
   max-width: var(--user-chat-width) !important;
 }
-:where(body.chatgpt-toc-wide) [data-chatgpt-composer][data-composer-placement="thread"] {
-  --wide-content-max-width: var(--chatgpt-toc-content-max-width);
-  --thread-content-responsive-max-width: var(--wide-content-max-width);
-  --thread-content-max-width: var(--wide-content-max-width);
-  --thread-content-width: var(--wide-content-max-width);
-  min-width: 0 !important;
-  width: 100% !important;
-  max-width: var(--wide-content-max-width) !important;
-}
-
 /* Gemini keeps independent caps on history, query bubbles, and the input box.
    Use the available chat pane width, which already excludes both sidebars.
    Never select the immersive Canvas/editor surface or notebook composers. */
@@ -211,15 +204,8 @@ body.chatgpt-toc-open > .chatgpt-toc-app-root [data-app-shell-titlebar="true"] {
   min-width: 0 !important;
   grid-template-columns: minmax(0, 1fr) !important;
 }
-:where(body.chatgpt-toc-wide) #thread > [class~="composer-parent"]
-  > [class~="grid"][class~="basis-auto"]
-  > div {
-  min-width: 0 !important;
-  width: 100% !important;
-  max-width: 100% !important;
-}
-:where(body.chatgpt-toc-wide) #thread [class~="max-w-app-content"],
-:where(body.chatgpt-toc-wide) [data-chatgpt-conversation-selection-target="true"][data-thread-find-target="conversation"] [class~="max-w-app-content"] {
+:where(body.chatgpt-toc-wide) :is(#thread,[data-chatgpt-conversation-selection-target="true"][data-thread-find-target="conversation"])
+  [class~="max-w-app-content"]:not(:has(:is([data-chatgpt-composer],[data-thread-find-composer]))) {
   min-width: 0 !important;
   width: 100% !important;
   max-width: none !important;
