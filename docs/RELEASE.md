@@ -1,5 +1,15 @@
 # Releases / リリース
 
+## Version 1.7.3 / 文章ブロックの青字保持とプロジェクトの幅修正
+
+ChatGPT writing blocks keep the highlight on AI-edited text until the next edit. Closing and reopening the editor for the same revision preserves the highlight. Project menus and the Project settings dialog keep the background input and chat list at their existing widths.
+
+ChatGPTの文章ブロックでは、AIが修正した箇所の青字を次の編集まで保持します。同じ版のエディターを閉じて開き直しても青字は残ります。プロジェクトのメニューや「プロジェクト設定」を開いても背面の入力欄とチャット一覧の幅を保ちます。
+
+The formal Chrome Web Store ZIP is 59,892 bytes. Release verification passed 94 unit tests and 63 browser tests and matched all 14 packaged files against the sources. See the [SHA-256 checksum](../dist/prompt-outline-navigator-1.7.3-chrome-web-store.zip.sha256).
+
+正式なChromeウェブストア用ZIPは59,892バイトです。単体テスト94件とブラウザーテスト63件が成功し、ZIP内の14ファイルをソースと照合しました。[SHA-256チェックサム](../dist/prompt-outline-navigator-1.7.3-chrome-web-store.zip.sha256)で確認できます。
+
 ## Version 1.7.2 / ブラウザー処理の負荷改善
 
 This patch stops repeated page scans while idle, avoids full conversation scans during ordinary typing, and reuses measured positions while scrolling. Cached ChatGPT history keeps its outline labels, navigation and collapsed state while releasing references to detached page elements.
