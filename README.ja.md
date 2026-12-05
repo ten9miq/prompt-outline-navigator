@@ -6,7 +6,7 @@ ChatGPTとGeminiの会話に、リアルタイムで更新される目次とナ�
 
 Prompt Outline Navigatorは独立したプロジェクトであり、OpenAIやGoogleとの提携や、両社による承認を受けたものではありません。
 
-**最新リリース** · [v1.7.2](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.7.2)では、入力中、スクロール中、会話を開いたまま待機している間のブラウザー処理を減らしました。GitHubのリリースにはZIPとSHA-256チェックサムを添付しています。
+**最新リリース** · [v1.7.3](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.7.3)では、同じ版の文章ブロックを開き直してもAIによる変更の強調色を次の編集まで保ち、プロジェクトのメニューや設定を開いても背面の幅を維持します。GitHubのリリースにはZIPとSHA-256チェックサムを添付しています。
 
 [プライバシーポリシー](PRIVACY.ja.md)
 
