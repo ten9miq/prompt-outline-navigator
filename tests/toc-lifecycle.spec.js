@@ -31,6 +31,48 @@ async function openFixture(page, body, expectedGroups = (body.match(/data-id=/g)
   for (const script of manifest.content_scripts[0].js) {
     if (script === 'content.js') {
       await page.evaluate(() => {
+        globalThis.__threadBinds = 0;
+        globalThis.__perf = { rootLookups: 0, composerLayouts: 0, rangePasses: 0, rangeRectReads: 0, navigationGeometry: 0 };
+        const root = TOCNavigator.findConversationRoot;
+        TOCNavigator.findConversationRoot = function (...args) {
+          __perf.rootLookups++;
+          return root.apply(this, args);
+        };
+        const composerLayout = TOCNavigator.sidebarMethods.refreshComposerWidthRoots;
+        TOCNavigator.sidebarMethods.refreshComposerWidthRoots = function (...args) {
+          __perf.composerLayouts++;
+          return composerLayout.apply(this, args);
+        };
+        let readingRanges = false;
+        const rect = Element.prototype.getBoundingClientRect;
+        Element.prototype.getBoundingClientRect = function () {
+          if (readingRanges) __perf.rangeRectReads++;
+          return rect.call(this);
+        };
+        const ranges = TOCNavigator.activeTrackerMethods.getLiveGroupRanges;
+        const originalRanges = ranges.value;
+        ranges.value = function (...args) {
+          __perf.rangePasses++;
+          readingRanges = true;
+          try {
+            return originalRanges.apply(this, args);
+          } finally {
+            readingRanges = false;
+          }
+        };
+        const geometry = TOCNavigator.navigationMethods.getNavigationGeometry;
+        const originalGeometry = geometry.value;
+        geometry.value = function (...args) {
+          __perf.navigationGeometry++;
+          return originalGeometry.apply(this, args);
+        };
+        const bind = TOCNavigator.conversationMethods.bindCurrentThread;
+        const originalBind = bind.value;
+        bind.value = function (...args) {
+          __threadBinds++;
+          globalThis.__toc = this;
+          return originalBind.apply(this, args);
+        };
         globalThis.__reconciles = [];
         const reconcile = TOCNavigator.conversationMethods.reconcileAssistantTurn;
         const original = reconcile.value;
@@ -52,6 +94,122 @@ async function openFixture(page, body, expectedGroups = (body.match(/data-id=/g)
   if (expectedGroups !== null) await expect(page.locator('.toc-group')).toHaveCount(expectedGroups);
   return errors;
 }
+
+const frames = (page, count = 6) => page.evaluate(async (count) => {
+  for (let frame = 0; frame < count; frame++) await new Promise(requestAnimationFrame);
+}, count);
+const resetPerf = (page) => page.evaluate(() => {
+  for (const name of Object.keys(__perf)) __perf[name] = 0;
+});
+
+test('one page change does not start a continuous conversation scan', async ({ page }) => {
+  const errors = await openFixture(page, turn('only', '<h2>Answer</h2>'));
+  const counts = await page.evaluate(async () => {
+    const nextFrame = () => new Promise(requestAnimationFrame);
+    await nextFrame();
+    const before = __threadBinds;
+    const rootLookups = __perf.rootLookups;
+    const otherMain = document.createElement('main');
+    otherMain.hidden = true;
+    document.body.append(otherMain);
+    for (let frame = 0; frame < 4; frame++) await nextFrame();
+    const synced = __threadBinds;
+    for (let frame = 0; frame < 8; frame++) await nextFrame();
+    return { before, synced, idle: __threadBinds, rootLookups: __perf.rootLookups - rootLookups };
+  });
+  expect(counts.synced).toBe(counts.before + 1);
+  expect(counts.idle).toBe(counts.synced);
+  expect(counts.rootLookups).toBe(1);
+  expect(errors).toEqual([]);
+});
+
+test('plain typing and send-button decoration leave the conversation and composer geometry alone', async ({ page }) => {
+  const errors = await openFixture(page, turn('only', '<h2>Answer</h2>'), 1, () => {
+    document.querySelector('#thread').insertAdjacentHTML('beforeend', `
+      <form data-chatgpt-composer><div style="width:300px">
+        <div contenteditable="true" data-composer-markdown id="draft"
+          style="font:16px/24px monospace;overflow-wrap:anywhere">Seed</div>
+        <button type="button">Send</button>
+      </div></form>`);
+    const draft = document.querySelector('#draft');
+    const send = draft.nextElementSibling;
+    draft.addEventListener('input', () => send.classList.toggle('decorated'));
+  });
+  await page.locator('#draft').focus();
+  await page.keyboard.press('End');
+  await frames(page);
+  await resetPerf(page);
+  await page.keyboard.type(' typed', { delay: 20 });
+  await frames(page);
+  expect(await page.evaluate(() => __perf)).toMatchObject({ rootLookups: 0, composerLayouts: 0, rangePasses: 0 });
+  await expect(page.locator('#draft')).toHaveText('Seed typed');
+  await expect(page.locator('#draft')).toBeFocused();
+
+  await resetPerf(page);
+  await page.keyboard.type(' a'.repeat(20), { delay: 10 });
+  await frames(page);
+  const counts = await page.evaluate(() => __perf);
+  expect(counts.rootLookups).toBe(0);
+  expect(counts.composerLayouts).toBe(1);
+  await expect(page.locator('#draft')).toHaveText(`Seed typed${' a'.repeat(20)}`);
+  await expect(page.locator('#draft')).toBeFocused();
+  await page.getByRole('button', { name: 'Send', exact: true }).click({ trial: true });
+  expect(errors).toEqual([]);
+});
+
+test('scrolling 100 turns reuses measured ranges and sidebar scrolling leaves them alone', async ({ page }) => {
+  const body = Array.from({ length: 100 }, (_, index) =>
+    turn(`turn-${index}`, `<h2>Heading ${index}</h2><p style="height:120px">Body</p>`, `Prompt text ${index}`)).join('');
+  const errors = await openFixture(page, body, 100);
+  await frames(page);
+  await resetPerf(page);
+  await page.evaluate(async () => {
+    const thread = document.querySelector('#thread');
+    for (let step = 0; step < 12; step++) {
+      thread.scrollTop = (step + 1) * 180;
+      await new Promise(requestAnimationFrame);
+    }
+  });
+  await expect(page.locator('.toc-group-header.active .toc-group-title')).not.toHaveText('Prompt 1');
+  expect(await page.evaluate(() => __perf)).toMatchObject({ rootLookups: 0, rangePasses: 0, rangeRectReads: 0 });
+
+  await resetPerf(page);
+  await page.locator('.toc-content').evaluate((list) => { list.scrollTop += 108; });
+  await frames(page);
+  expect(await page.evaluate(() => __perf)).toMatchObject({ composerLayouts: 0, rangePasses: 0, rangeRectReads: 0 });
+
+  await page.locator('[data-id="turn-0"] p').evaluate((paragraph) => { paragraph.style.height = '280px'; });
+  await expect.poll(() => page.evaluate(() => __perf.rangeRectReads)).toBeGreaterThanOrEqual(100);
+  expect(errors).toEqual([]);
+});
+
+test('virtualized duplicate headings keep collapse and navigation without holding old DOM', async ({ page }) => {
+  const oldTurn = turn('a', `<h2 id="duplicate-first">Repeated</h2><h3>First subheading</h3>
+    <p style="height:250px">First section</p><h2 id="duplicate-second">Repeated</h2>
+    <h3>Second subheading</h3><p style="height:650px">Second section</p>`);
+  const errors = await openFixture(page, oldTurn + turn('b', '<h2>Another turn</h2>'), 2);
+  const duplicates = item(page, 'Repeated');
+  await duplicates.nth(1).locator('.toc-collapse-icon').click();
+  await expect(duplicates.nth(1)).toHaveAttribute('aria-expanded', 'false');
+  await frames(page);
+  await resetPerf(page);
+  await page.locator('[data-turn-key="a"]').evaluate((turn) => turn.remove());
+  await expect.poll(() => page.evaluate(() => {
+    const group = __toc.turnKeyToGroup.get('turn:a');
+    return group.turn === null && group.assistant === null && group.prompt === null &&
+      group.headings.length === 4 && group.headings.every((heading) => !('getBoundingClientRect' in heading)) &&
+      [...group.content.children].every((row) => !__toc.tocItemToHeading.get(row).isConnected);
+  })).toBe(true);
+  expect(await page.evaluate(() => __perf.navigationGeometry)).toBe(1);
+  await expect(duplicates.nth(1)).toHaveAttribute('aria-expanded', 'false');
+
+  await duplicates.nth(1).locator('.toc-text').evaluate((label) => label.click());
+  await page.locator('#thread').evaluate((thread, markup) => thread.insertAdjacentHTML('afterbegin', markup), oldTurn);
+  await expectAligned(page, '#duplicate-second');
+  await expect(duplicates.nth(1)).toHaveAttribute('aria-expanded', 'false');
+  await expect(item(page, 'Second subheading')).toBeHidden();
+  expect(errors).toEqual([]);
+});
 
 test('visible and assistant-only roots and nested legacy message IDs select distinct responses', async ({ page }) => {
   const hidden = `<div aria-hidden="true" data-chatgpt-conversation-selection-target="old" data-thread-find-target="conversation">${turn('old-1', '<h2>Hidden one</h2>')}${turn('old-2', '<h2>Hidden two</h2>')}</div>`;
@@ -156,6 +314,17 @@ test('same-conversation root remount retains virtualized A B C history', async (
   await page.waitForTimeout(200);
   await expect(page.locator('#thread [data-message-author-role="assistant"]')).toHaveCount(1);
   await expect(page.locator('.toc-group')).toHaveCount(3);
+  await expect(labels(page)).toHaveText(['A', 'B', 'C']);
+  const markup = await page.locator('#thread').evaluate((thread) => {
+    const html = thread.outerHTML;
+    thread.remove();
+    return html;
+  });
+  await expect.poll(() => page.evaluate(() => __toc.thread === null && __toc.source.root === null &&
+    __toc.groups.every(({ assistant, turn, headings }) => !assistant && !turn && headings.every((h) => !h.isConnected)))).toBe(true);
+  await expect(labels(page)).toHaveText(['A', 'B', 'C']);
+  await page.locator('main').evaluate((main, html) => main.insertAdjacentHTML('beforeend', html), markup);
+  await expect.poll(() => page.evaluate(() => __toc.thread?.isConnected)).toBe(true);
   await expect(labels(page)).toHaveText(['A', 'B', 'C']);
   expect(errors).toEqual([]);
 });

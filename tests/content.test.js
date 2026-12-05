@@ -152,12 +152,13 @@ test('assistant role marker is not collected as response content', () => {
   const heading = { hasAttribute: () => false };
   const assistant = { isConnected: true, querySelectorAll: () => [marker, heading] };
   const added = [], maps = new WeakMap();
-  const group = { headings: [], content: { append() {} } };
+  const group = { headings: [], content: { firstElementChild: null, insertBefore() {} } };
   const context = {
     captureTocScrollState: () => null, restoreTocScrollState() {}, getPromptIndexFromElement: () => null,
     nativeIndexToGroup: new Map(), turnToGroup: new Map([[assistant, group]]), headingToTocItem: maps,
-    addHeading: (g, h) => { added.push(h); g.headings.push(h); maps.set(h, {}); }, updateHeading() {},
-    refreshHeadingHierarchy() {}, scheduleActiveUpdate() {}
+    addHeading: (g, h) => { added.push(h); const item = { nextElementSibling: null }; maps.set(h, item); return item; },
+    updateHeading() {}, restoreCachedHeadingItems: ChatGPTTOC.prototype.restoreCachedHeadingItems,
+    refreshHeadingHierarchy() {}, invalidateActiveGeometry() {}
   };
   ChatGPTTOC.prototype.reconcileAssistantTurn.call(context, assistant);
   assert.deepEqual(added, [heading]); assert.deepEqual(group.headings, [heading]);
@@ -356,7 +357,7 @@ test('virtualized group labels are based on the discovered TOC order', () => {
   const appended = [];
   const context = {
     groups: [promptTen, promptSix, promptFive],
-    tocContent: { append: (section) => appended.push(section.promptIndex) },
+    tocContent: { insertBefore: (section) => appended.push(section.promptIndex) },
     captureTocScrollState: () => null,
     restoreTocScrollState() {},
     updateEarlierPromptLoader() {}
@@ -377,7 +378,7 @@ test('sparse remounted turns do not move a late prompt ahead of cached earlier p
   const later = { lastKnownScrollTop: -300, title: {}, section: {} };
   const context = {
     groups: [cachedMiddle, earlier, later],
-    tocContent: { append() {} },
+    tocContent: { insertBefore() {} },
     captureTocScrollState: () => null,
     restoreTocScrollState() {},
     updateEarlierPromptLoader() {}
@@ -390,7 +391,7 @@ test('sparse remounted turns do not move a late prompt ahead of cached earlier p
 test('cached group order survives a single live tail with missing or clamped equal positions', () => {
   for (const position of [null, 500]) {
     const groups = ['A', 'B', 'C'].map((id) => ({ id, lastKnownScrollTop: position, title: {}, section: {} }));
-    const context = { groups, tocContent: { append() {} }, captureTocScrollState: () => null,
+    const context = { groups, tocContent: { insertBefore() {} }, captureTocScrollState: () => null,
       restoreTocScrollState() {}, updateEarlierPromptLoader() {} };
     ChatGPTTOC.prototype.updateGroupOrderAndLabels.call(context, [groups[2]]);
     assert.deepEqual(context.groups.map((group) => group.id), ['A', 'B', 'C']);
@@ -398,24 +399,40 @@ test('cached group order survives a single live tail with missing or clamped equ
 });
 
 test('virtualized stable turns detach live nodes without discarding cached headings', () => {
+  const { getOutlineText, getOutlineLevel } = require(sourcePath);
   const prompt = {};
   const assistant = {};
-  const heading = {};
+  const turn = {};
+  const heading = { tagName: 'H2', textContent: 'A heading' };
+  const item = {};
   const detachedPrompts = [];
   const unobservedHeadings = [];
-  const group = { prompt, assistant, headings: [heading] };
-  const context = {
+  const group = { turn, prompt, assistant, headings: [heading] };
+  const context = Object.assign(Object.create(ChatGPTTOC.prototype), {
     detachPrompt: (candidateGroup, candidatePrompt) => detachedPrompts.push([candidateGroup, candidatePrompt]),
     turnToGroup: new WeakMap([[assistant, group]]),
-    headingObserver: { unobserve: (candidate) => unobservedHeadings.push(candidate) },
-    rememberGroupDestination() {}
-  };
+    headingToGroup: new WeakMap([[heading, group]]),
+    headingToTocItem: new WeakMap([[heading, item]]),
+    tocItemToHeading: new WeakMap([[item, heading]]),
+    collapsedHeadings: new WeakSet([heading]),
+    activeHeading: heading,
+    headingObserver: { unobserve: (candidate) => unobservedHeadings.push(candidate) }
+  });
 
   ChatGPTTOC.prototype.disconnectGroupFromTurn.call(context, group);
 
   assert.equal(group.prompt, null);
   assert.equal(group.assistant, null);
-  assert.deepEqual(group.headings, [heading]);
+  assert.equal(group.turn, null);
+  const [cached] = group.headings;
+  assert.notEqual(cached, heading);
+  assert.equal(cached.isConnected, false);
+  assert.equal(getOutlineText(cached), 'A heading');
+  assert.equal(getOutlineLevel(cached), 2);
+  assert.equal(context.headingToTocItem.has(heading), false);
+  assert.equal(context.tocItemToHeading.get(item), cached);
+  assert.equal(context.activeHeading, cached);
+  assert.equal(context.collapsedHeadings.has(cached), true);
   assert.deepEqual(detachedPrompts, [[group, prompt]]);
   assert.deepEqual(unobservedHeadings, [heading]);
   assert.equal(context.turnToGroup.has(assistant), false);
@@ -840,7 +857,11 @@ test('reverse-scroll recovery remembers an upper destination as a negative posit
     scrollTop: -200, scrollHeight: 4000, clientHeight: 800, clientTop: 0,
     getBoundingClientRect: () => ({ top: 100 })
   };
-  const context = { thread: { contains: (node) => node === target }, getConversationScrollContainer: () => scroller };
+  const context = {
+    thread: { contains: (node) => node === target },
+    getConversationScrollContainer: () => scroller,
+    getNavigationGeometry: ChatGPTTOC.prototype.getNavigationGeometry
+  };
   try {
     assert.equal(ChatGPTTOC.prototype.rememberGroupDestination.call(context, group), true);
     assert.equal(group.lastKnownScrollTop, -1800);
@@ -1044,8 +1065,10 @@ test('an upper TOC heading click stays at a negative reverse-scroll position thr
 
 test('user scroll events cancel delayed destination retries', () => {
   const previousWindow = globalThis.window;
+  const previousDocument = globalThis.document;
   const listeners = new Map();
   globalThis.window = { addEventListener: (type, listener) => listeners.set(type, listener) };
+  globalThis.document = { addEventListener() {} };
   const context = Object.assign(Object.create(ChatGPTTOC.prototype), {
     navigationRequestId: 9,
     pendingNavigationRequestId: 9,
@@ -1062,6 +1085,8 @@ test('user scroll events cancel delayed destination retries', () => {
   } finally {
     if (previousWindow === undefined) delete globalThis.window;
     else globalThis.window = previousWindow;
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
   }
   assert.doesNotThrow(() => ChatGPTTOC.prototype.settleDestination.call(
     context, { isConnected: true }, 9, 0, 0, () => { throw new Error('stale retry ran'); }, () => {}
@@ -1236,7 +1261,8 @@ test('active tracking keeps the current hierarchy selection during a transient r
       thread: { isConnected: true, querySelectorAll: () => [] },
       activeGroup: group,
       activeHeading: heading,
-      getLiveGroupRanges: () => [],
+      getActiveGeometry: () => ({ scroller: null, ranges: [] }),
+      getActiveScrollOffset: () => 0,
       setActive: (nextHeading, nextGroup) => updates.push([nextHeading, nextGroup])
     });
   } finally {

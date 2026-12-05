@@ -5,11 +5,10 @@
   const DOCUMENT_SELECTOR = shared.EDITOR_SELECTOR;
   const FEED_SELECTOR = 'article[data-message-id]:has([data-message-id])';
   const isContentVisible = (element) => shared.isTocContent(element);
-  const findTocSource = (doc = document) => {
+  const findTocSource = (doc = document, conversation = shared.findConversationRoot(doc)) => {
     const documents = Array.from(doc.querySelectorAll(DOCUMENT_SELECTOR)).filter((element) =>
       isContentVisible(element, doc) && !element.closest('button,[data-composer-markdown],[class*="PagePreview-"],[class*="PageThumbnail-"]')
     );
-    const conversation = shared.findConversationRoot(doc);
     // Embedded writing blocks belong to their conversation. A separate document
     // (for example, a Space editor beside a chat) can still be the active source.
     const standaloneDocuments = documents.filter((element) => !conversation?.contains(element));
@@ -48,7 +47,7 @@
       return { assistant: body, prompt: null, key: `message:${id}` };
     });
   };
-  const api = { findTocSource, getSourceBlocks };
+  const api = { findTocSource, getSourceBlocks, FEED_SELECTOR };
   Object.assign(shared, api);
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

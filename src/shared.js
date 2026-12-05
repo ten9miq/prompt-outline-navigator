@@ -111,6 +111,12 @@
   api.getOutlineText = (element) => outlineMetadata.get(element)?.text ?? element.textContent.trim();
   api.getOutlineLevel = (element) => outlineMetadata.get(element)?.level ??
     Math.max(1, Math.min(6, Number(element.getAttribute?.('aria-level') || element.tagName.slice(1)) || 1));
+  api.isCachedOutlineTarget = (target) => outlineMetadata.get(target)?.cached === true;
+  api.cacheOutlineTarget = (target) => {
+    const cached = { tagName: target.tagName, isConnected: false };
+    outlineMetadata.set(cached, { text: api.getOutlineText(target), level: api.getOutlineLevel(target), cached: true });
+    return cached;
+  };
   api.parseMarkdownHeadings = (text) => {
     const headings = [];
     let fence = null;
@@ -236,10 +242,17 @@
   api.findConversationRoot = (doc = document) => {
     const visible = Array.from(doc.querySelectorAll(api.SELECTORS.thread))
       .filter((element) => api.isTocContent(element, { excludeDialogs: true }));
-    const turnCount = (element) => (element.querySelectorAll?.(api.SELECTORS.conversationTurn).length || 0) +
-      (element.querySelectorAll?.(`${api.SELECTORS.userMessage},${api.SELECTORS.assistantMessage}`).length || 0);
-    const populated = visible.filter((element) => turnCount(element));
-    if (populated.length) return populated.reduce((best, element) => turnCount(element) > turnCount(best) ? element : best);
+    let populated = null;
+    let largest = 0;
+    for (const element of visible) {
+      const count = (element.querySelectorAll?.(api.SELECTORS.conversationTurn).length || 0) +
+        (element.querySelectorAll?.(`${api.SELECTORS.userMessage},${api.SELECTORS.assistantMessage}`).length || 0);
+      if (count > largest) {
+        populated = element;
+        largest = count;
+      }
+    }
+    if (populated) return populated;
     // A scroll pane can contain cached roots from other conversations. Use it
     // only when no populated, explicit conversation root is available.
     const fallback = Array.from(doc.querySelectorAll(api.SELECTORS.conversationScroll)).find((element) =>
@@ -302,12 +315,14 @@
   };
 
   api.getNavigationOffset = (viewportHeight) => Math.max(72, Math.min(120, viewportHeight * 0.1));
+  api.getScrollerViewportTop = (scroller) => !scroller || scroller === globalThis.document?.scrollingElement ? 0 :
+    (scroller.getBoundingClientRect?.().top || 0) + (scroller.clientTop || 0);
 
   api.isTocScrolledToEnd = (scrollTop, scrollHeight, clientHeight, threshold = api.TOC_TAIL_THRESHOLD) =>
     scrollHeight - clientHeight - scrollTop <= threshold;
 
-  api.findActiveTrackingTarget = (targets, activationY) => {
-    const orderedTargets = targets
+  api.findActiveTrackingTarget = (targets, activationY, ordered = false) => {
+    const orderedTargets = ordered ? targets : targets
       .map((target) => ({ target, top: target.element.getBoundingClientRect().top }))
       .sort((left, right) => left.top - right.top);
     let low = 0;
@@ -323,13 +338,14 @@
     return active;
   };
 
-  api.findActiveGroupRange = (ranges, activationY, maxGap) => {
-    const orderedRanges = [...ranges].sort((left, right) =>
+  api.findActiveGroupRange = (ranges, activationY, maxGap, viewport = null) => {
+    const orderedRanges = viewport ? ranges : [...ranges].sort((left, right) =>
       left.top - right.top || left.bottom - right.bottom
     );
     let containing = null;
     let preceding = null;
     for (const range of orderedRanges) {
+      if (viewport && !range.assistant && (range.bottom < viewport.top || range.top > viewport.bottom)) continue;
       if (range.top <= activationY) preceding = range;
       if (range.top <= activationY && range.bottom >= activationY) containing = range;
       if (range.top > activationY) break;

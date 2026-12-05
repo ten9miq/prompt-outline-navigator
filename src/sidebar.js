@@ -9,7 +9,7 @@
     SELECTORS,
     SIDEBAR_VISIBILITY_KEY,
     SIDEBAR_WIDTH_KEY,
-    findConversationRoot,
+    elementMatchesOrContains,
     resolveDarkTheme,
     isTocScrolledToEnd,
     createPinIcon
@@ -20,6 +20,9 @@
   const SIDE_PANEL = 'aside,nav,[role="navigation"],[role="complementary"],[data-app-shell-left-panel-appearance],[data-app-shell-right-panel]';
   const POPUP = 'dialog,[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[popover]';
   const COMPOSER_CONTROL = 'textarea,input[type="text"],input[type="submit"],[contenteditable="true"],[contenteditable="plaintext-only"],[role="textbox"],button,[role="button"]';
+  const COMPOSER_LAYERS = `${SELECTORS.composer},${SIDE_PANEL},${POPUP}`;
+  const COMPOSER_PLACEMENT_ATTRIBUTES = new Set(['data-chatgpt-composer', 'data-thread-find-composer', 'data-composer-placement']);
+  const LAYOUT_ATTRIBUTES = new Set(['class', 'style', 'hidden', 'aria-hidden', 'inert', 'open', 'aria-modal']);
   const EDGE_TOLERANCE = 1;
 
   function setComposerWidth(roots, width) {
@@ -390,12 +393,10 @@
         this.resetSidebarPosition();
         this.sidebarHoverVisible = false;
       }
-      const source = shared.findTocSource(document);
-      const kind = source?.kind || (this.sourcePath === pathname ? this.source?.kind : null);
+      const kind = this.sourcePath === pathname ? this.source?.kind : null;
       // Keep scoped conversation/composer styles active even when an editor
       // becomes the TOC source or the conversation DOM is temporarily absent.
-      document.body.classList.add('chatgpt-toc-wide');
-      this.scheduleComposerLayout();
+      document.body.classList.toggle('chatgpt-toc-wide', true);
       // Width changes belong to Gemini's regular chat pane, not notebooks or
       // immersive editors. Keep them independent of the outline's visibility.
       document.body.classList.toggle('chatgpt-toc-gemini-wide',
@@ -420,7 +421,26 @@
       this.hoverEdge.hidden = pinned;
       document.body.classList.toggle('chatgpt-toc-open', pinned);
       document.body.classList.toggle('chatgpt-toc-conversation', kind === 'conversation');
-      this.refreshAppRoot();
+      this.scheduleComposerLayout();
+    },
+
+    isComposerLayoutMutation(element, attribute, nodes = []) {
+      if (globalThis.location?.hostname === 'gemini.google.com') return false;
+      const composer = element.closest(SELECTORS.composer);
+      if (!attribute) {
+        if (composer) return nodes.some((node) => elementMatchesOrContains(node, COMPOSER_CONTROL));
+        return !this.thread?.contains(element) || nodes.some((node) => elementMatchesOrContains(node, COMPOSER_LAYERS));
+      }
+      if (COMPOSER_PLACEMENT_ATTRIBUTES.has(attribute)) return true;
+      if (!LAYOUT_ATTRIBUTES.has(attribute)) return false;
+      if (composer && composer !== element) {
+        return attribute !== 'class' && Boolean(element.closest(COMPOSER_CONTROL));
+      }
+      if (element.matches(COMPOSER_LAYERS)) return true;
+      if (this.composerObservedElements) {
+        for (const observed of this.composerObservedElements) if (element.contains(observed)) return true;
+      }
+      return !this.thread?.contains(element) && ['fixed', 'absolute'].includes(element.style.position);
     },
 
     observeComposerLayout() {
@@ -429,9 +449,15 @@
       this.composerResizeObserver = new ResizeObserver(schedule);
       window.visualViewport?.addEventListener('resize', schedule, { passive: true });
       window.visualViewport?.addEventListener('scroll', schedule, { passive: true });
-      document.addEventListener('scroll', schedule, { capture: true, passive: true });
+      document.addEventListener('scroll', ({ target }) => {
+        if (target === document || (target instanceof Element && !this.sidebar.contains(target) &&
+            (target.matches(SIDE_PANEL) || this.composerElements?.some((composer) => target.contains(composer))))) schedule();
+      }, { capture: true, passive: true });
       for (const type of ['transitionend', 'transitioncancel', 'animationend', 'animationcancel']) {
-        document.addEventListener(type, schedule, true);
+        document.addEventListener(type, ({ target }) => {
+          if (target instanceof Element && !this.sidebar.contains(target) &&
+              this.isComposerLayoutMutation(target, 'style')) schedule();
+        }, true);
       }
     },
 
@@ -449,6 +475,7 @@
         !composer.closest('[hidden],[aria-hidden="true"],[inert],nav,#chatgpt-toc-sidebar') &&
         getComputedStyle(composer).visibility === 'visible'
       );
+      this.composerElements = composers;
       const roots = new Set();
       const panels = [...document.querySelectorAll(SIDE_PANEL)];
       const observed = new Set(panels);
@@ -505,12 +532,14 @@
       this.preserveTocScrollOnActiveUpdate = true;
     },
 
-    refreshAppRoot() {
-      const thread = findConversationRoot(document);
+    refreshAppRoot(thread) {
       const main = thread?.closest('main,[role="main"]') ||
         document.querySelector('[role="main"]') ||
         document.querySelector(SELECTORS.main);
-      if (!main) return;
+      if (!main) {
+        if (this.appRoot?.isConnected === false) this.appRoot = null;
+        return;
+      }
       let candidate = main;
       while (candidate.parentElement && candidate.parentElement !== document.body) candidate = candidate.parentElement;
       if (candidate === this.sidebar) return;
