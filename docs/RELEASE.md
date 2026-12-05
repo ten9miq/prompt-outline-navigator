@@ -14,6 +14,10 @@ The formal ZIP is 57,279 bytes. Build verification passed 94 unit and 59 browser
 
 正式ZIPは57,279バイトです。単体テスト94件とブラウザーテスト59件が成功し、ZIP内の14ファイルをソースと照合しました。[SHA-256チェックサム](../dist/prompt-outline-navigator-1.7.2-chrome-web-store.zip.sha256)で確認できます。
 
+GitHub published v1.7.2 from merge commit `e8d4e8b` on 2026-12-05. The ZIP and checksum downloaded from GitHub matched the verified local files. The same ZIP was submitted to the Chrome Web Store with automatic publication after approval. At 17:33 JST the dashboard showed version 1.7.2 pending review and version 1.7.1 publicly available.
+
+2026年12月5日に、マージコミット `e8d4e8b` のv1.7.2をGitHubで公開しました。GitHubからダウンロードしたZIPとチェックサムは検証済みのローカルファイルと一致しました。同じZIPをChromeウェブストアに提出し、承認後の自動公開を選択しました。同日17:33（JST）に、開発者ダッシュボードで1.7.2が審査待ち、公開済み版が1.7.1であることを確認しました。
+
 ## Version 1.7.1 / ChatGPT入力欄の重なり修正
 
 This patch limits composer widening when a ChatGPT side panel occupies part of the pane and restores the site's width when the editor or buttons would be obstructed. It covers the initial and conversation composers. Host access and extension permissions are unchanged.
