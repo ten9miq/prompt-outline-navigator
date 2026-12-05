@@ -19,6 +19,8 @@
   const COMPOSER_PANE = 'main,[role="main"],aside,[role="complementary"],nav,dialog,[role="dialog"],[role="alertdialog"],[data-app-action-timeline-scroll],[data-app-shell-focus-area],[data-app-shell-frame],.chatgpt-toc-app-root';
   const SIDE_PANEL = 'aside,nav,[role="navigation"],[role="complementary"],[data-app-shell-left-panel-appearance],[data-app-shell-right-panel]';
   const POPUP = 'dialog,[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[popover]';
+  const POPUP_HIT_REGION = `${POPUP},[data-radix-popper-content-wrapper]:has(${POPUP})`;
+  const MODAL = 'dialog:modal,[role="dialog"][aria-modal="true"],[role="alertdialog"][aria-modal="true"]';
   const COMPOSER_CONTROL = 'textarea,input[type="text"],input[type="submit"],[contenteditable="true"],[contenteditable="plaintext-only"],[role="textbox"],button,[role="button"]';
   const COMPOSER_LAYERS = `${SELECTORS.composer},${SIDE_PANEL},${POPUP}`;
   const COMPOSER_PLACEMENT_ATTRIBUTES = new Set(['data-chatgpt-composer', 'data-thread-find-composer', 'data-composer-placement']);
@@ -35,7 +37,6 @@
   }
 
   function composerControlsAreReachable(composer) {
-    const popup = composer.closest(POPUP);
     for (const control of composer.querySelectorAll(COMPOSER_CONTROL)) {
       const box = control.getBoundingClientRect();
       const top = Math.max(0, box.top);
@@ -50,9 +51,9 @@
         : [box.left + inset, (box.left + box.right) / 2, box.right - inset];
       for (const x of xs) {
         const hit = document.elementsFromPoint(x, y).find((element) => {
-          // An unrelated popup can temporarily cover a composer at any width.
-          const layer = element.closest(POPUP);
-          return !layer || layer === popup || composer.contains(layer);
+          // Include the popup's positioning wrapper when skipping unrelated overlays.
+          const layer = element.closest(POPUP_HIT_REGION);
+          return !layer || layer.contains(composer) || composer.contains(layer);
         });
         if (!control.contains(hit)) return false;
       }
@@ -470,6 +471,13 @@
     },
 
     refreshComposerWidthRoots() {
+      const modalPointerLock = document.body.style.pointerEvents === 'none' &&
+        [...document.querySelectorAll(MODAL)].some((dialog) => {
+          const style = getComputedStyle(dialog);
+          return dialog.getClientRects().length > 0 && style.visibility === 'visible' && style.pointerEvents !== 'none';
+        });
+      const blockedByModal = (element) => modalPointerLock &&
+        !element.closest(MODAL) && getComputedStyle(element).pointerEvents === 'none';
       const composers = [...document.querySelectorAll(SELECTORS.composer)].filter((composer) =>
         composer.getBoundingClientRect().width > 0 &&
         !composer.closest('[hidden],[aria-hidden="true"],[inert],nav,#chatgpt-toc-sidebar') &&
@@ -484,6 +492,7 @@
         const pane = composer.parentElement.closest(COMPOSER_PANE);
         observed.add(composer);
         if (pane) observed.add(pane);
+        if (blockedByModal(composer)) continue;
         const group = [composer];
         // Lift all nested content caps within this pane, independently of the
         // current route, composer placement, or generated utility class names.
@@ -497,6 +506,11 @@
         groups.push({ composer, pane, group });
       }
       this.composerWidthRoots?.forEach((element) => {
+        // Pointer hit tests cannot measure the disabled background of a modal.
+        // Keep only its existing width overrides until input is available again.
+        if (element.isConnected && element.hasAttribute(COMPOSER_WIDTH_ATTRIBUTE) && blockedByModal(element)) {
+          roots.add(element);
+        }
         if (!roots.has(element)) element.removeAttribute(COMPOSER_WIDTH_ATTRIBUTE);
       });
       for (const { composer, pane, group } of groups) fitComposerWidth(composer, pane, group, panels);

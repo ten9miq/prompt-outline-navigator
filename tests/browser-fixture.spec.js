@@ -1034,6 +1034,69 @@ test('multiple composer panes lift local caps without changing dialog boundaries
   await expect.poll(() => page.locator('#second-pane form').evaluate((e) => e.getBoundingClientRect().width)).toBe(500);
 });
 
+test('project menus and settings keep the width of the composer and chat list behind them', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openConversationFixture(page);
+  await expect(page.locator('#results')).toHaveClass(/\bpass\b/);
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML('beforeend', `
+      <main style="position:fixed;z-index:70;top:220px;left:100px;width:900px;max-width:none;padding:0">
+        <div id="project-menu-width-probe" style="width:100%;max-width:600px;margin:auto">
+          <form data-chatgpt-composer style="display:flex;width:100%">
+            <div contenteditable="true" style="flex:1;min-height:40px"></div>
+            <button type="button">Voice</button>
+          </form>
+          <div id="project-chat-list-probe">Project chats</div>
+        </div>
+      </main>
+    `);
+  });
+  const layout = page.locator('#project-menu-width-probe');
+  const widths = () => layout.evaluate((e) =>
+    [...e.children].map((element) => element.getBoundingClientRect().width));
+  await expect.poll(widths).toEqual([900, 900]);
+  const covered = await layout.locator('button').evaluate(async (button) => {
+    const box = button.getBoundingClientRect();
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute('data-radix-popper-content-wrapper', '');
+    wrapper.style.cssText = `position:fixed;z-index:90;left:${box.left - 20}px;top:${box.top - 20}px;width:160px;height:100px`;
+    wrapper.innerHTML = '<div role="menu" style="width:100%;height:100%;background:white"><div role="menuitem">Project settings</div></div>';
+    document.body.append(wrapper);
+    const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return !!hit?.closest('[role="menu"]');
+  });
+  expect(covered).toBe(true);
+  expect(await widths()).toEqual([900, 900]);
+  await page.locator('[data-radix-popper-content-wrapper]').evaluate((element) => element.remove());
+  await expect.poll(widths).toEqual([900, 900]);
+
+  await page.evaluate(async () => {
+    document.body.style.pointerEvents = 'none';
+    document.body.insertAdjacentHTML('beforeend', `
+      <section id="project-settings-probe" role="dialog" aria-modal="true"
+          style="position:fixed;z-index:90;left:400px;top:200px;width:512px;height:300px;pointer-events:auto;background:white">
+        <textarea aria-label="Instructions" style="width:480px;box-sizing:border-box"></textarea>
+      </section>
+    `);
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  expect(await widths()).toEqual([900, 900]);
+  await expect(layout.locator('button')).toHaveCSS('pointer-events', 'none');
+  const dialog = page.locator('#project-settings-probe');
+  const instructions = dialog.getByRole('textbox', { name: 'Instructions' });
+  await expect(dialog).toHaveCSS('width', '512px');
+  await expect(instructions).toHaveCSS('width', '480px');
+  await instructions.click();
+  await expect(instructions).toBeFocused();
+  await dialog.evaluate((element) => {
+    element.remove();
+    document.body.style.pointerEvents = '';
+  });
+  await expect.poll(widths).toEqual([900, 900]);
+  await expect(layout.locator('button')).toHaveCSS('pointer-events', 'auto');
+});
+
 test('composer stays reachable when a panel opens and its wrapper moves without resizing', async ({ page }) => {
   await page.setViewportSize({ width: 1645, height: 900 });
   await openConversationFixture(page);
