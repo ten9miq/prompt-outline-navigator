@@ -48,7 +48,6 @@
       this.pendingNavigationRequestId = null;
       this.groupRecovery = null;
       this.preserveTocScrollOnActiveUpdate = false;
-      this.boundScheduleActiveUpdate = () => this.scheduleActiveUpdate();
 
       this.conversationObserver = null;
       this.pageObserver = null;
@@ -68,7 +67,7 @@
       this.observePage();
       this.observeTheme();
       this.observePositionChanges();
-      this.bindCurrentThread();
+      this.syncPageContext();
     }
   }
 

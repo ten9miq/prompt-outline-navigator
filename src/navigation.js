@@ -161,21 +161,24 @@
       return destination;
     }
 
-    rememberGroupDestination(group, destination = null) {
+    rememberGroupDestination(group, destination = null, geometry = null) {
       if (!group) return false;
       const target = destination || (group.prompt?.isConnected ? group.prompt : group.assistant);
       if (!target?.isConnected || !this.thread?.contains(target)) return false;
-      const scroller = this.getConversationScrollContainer();
-      if (!scroller) return false;
-      const scrollerTop = (scroller.getBoundingClientRect?.().top || 0) + (scroller.clientTop || 0);
-      const reverse = getComputedStyle(scroller).flexDirection === 'column-reverse';
-      const delta = target.getBoundingClientRect().top - scrollerTop;
-      const range = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-      const desired = scroller.scrollTop + delta;
-      group.lastKnownScrollTop = reverse
-        ? Math.max(-range, Math.min(0, desired))
-        : Math.max(0, Math.min(range, desired));
+      geometry ??= this.getNavigationGeometry();
+      if (!geometry) return false;
+      const desired = geometry.offset + target.getBoundingClientRect().top;
+      group.lastKnownScrollTop = Math.max(geometry.min, Math.min(geometry.max, desired));
       return true;
+    }
+
+    getNavigationGeometry() {
+      const scroller = this.getConversationScrollContainer();
+      if (!scroller) return null;
+      const reverse = getComputedStyle(scroller).flexDirection === 'column-reverse';
+      const range = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      const viewportTop = shared.getScrollerViewportTop(scroller);
+      return { offset: scroller.scrollTop - viewportTop, min: reverse ? -range : 0, max: reverse ? 0 : range };
     }
 
     scrollToRememberedGroupDestination(group) {
@@ -213,7 +216,7 @@
       if (recovery.scroller !== scroller || recovery.range !== range) {
         Object.assign(recovery, { scroller, range, lower: min, upper: max });
       }
-      const viewportTop = scroller.getBoundingClientRect().top + (scroller.clientTop || 0);
+      const viewportTop = shared.getScrollerViewportTop(scroller);
       const live = this.groups.map((candidate, position) => {
         const element = candidate.prompt?.isConnected ? candidate.prompt : candidate.assistant;
         if (!element?.isConnected || !this.thread?.contains(element)) return null;
@@ -245,7 +248,8 @@
         }
         return null;
       }
-      const thread = findConversationRoot(document);
+      const thread = this.conversationRoot === undefined || this.conversationRoot?.isConnected === false
+        ? findConversationRoot(document) : this.conversationRoot;
       const explicitScroller = thread?.closest?.(SELECTORS.conversationScroll) ||
         thread?.querySelector?.(SELECTORS.conversationScroll) ||
         document.querySelector(SELECTORS.conversationScroll);
@@ -284,7 +288,7 @@
       const reverse = getComputedStyle(scroller).flexDirection === 'column-reverse';
       const range = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
       const offset = getNavigationOffset(window.innerHeight);
-      const viewportTop = scroller.getBoundingClientRect().top + scroller.clientTop + offset;
+      const viewportTop = shared.getScrollerViewportTop(scroller) + offset;
       const desiredTop = scroller.scrollTop + element.getBoundingClientRect().top - viewportTop;
       const top = reverse
         ? Math.max(-range, Math.min(0, desiredTop))
@@ -395,7 +399,7 @@
 
       const reverse = getComputedStyle(scroller).flexDirection === 'column-reverse';
       const range = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-      const scrollerTop = scroller.getBoundingClientRect().top + (scroller.clientTop || 0);
+      const scrollerTop = shared.getScrollerViewportTop(scroller);
       const viewportTop = scrollerTop + shared.getNavigationOffset(window.innerHeight);
       const targetTop = element.getBoundingClientRect().top;
       const desiredTop = scroller.scrollTop + targetTop - viewportTop;

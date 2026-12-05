@@ -1,5 +1,19 @@
 # Releases / リリース
 
+## Version 1.7.2 / ブラウザー処理の負荷改善
+
+This patch stops repeated page scans while idle, avoids full conversation scans during ordinary typing, and reuses measured positions while scrolling. Cached ChatGPT history keeps its outline labels, navigation and collapsed state while releasing references to detached page elements.
+
+待機中にページ走査が繰り返される問題を修正し、通常の文字入力で会話全体を調べ直す処理を減らしました。スクロール時は計測済みの位置を再利用します。画面外に取り除かれたChatGPTの履歴は、目次の項目、移動先、折りたたみ状態を保持し、取り除かれたページ要素への参照を解放します。
+
+Use the formal ZIP and its SHA-256 checksum from [GitHub v1.7.2](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.7.2) for the [existing Chrome Web Store listing](https://chromewebstore.google.com/detail/prompt-outline-navigator/nleamodjnjbpcemdbcemfpbaelkkmmpe). Check the developer dashboard for submission and review status.
+
+[GitHub v1.7.2](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.7.2)の正式ZIPとSHA-256チェックサムを[既存のChromeウェブストア掲載](https://chromewebstore.google.com/detail/prompt-outline-navigator/nleamodjnjbpcemdbcemfpbaelkkmmpe)の更新に使用します。提出・審査状況は開発者ダッシュボードで確認できます。
+
+The formal ZIP is 57,279 bytes. Build verification passed 94 unit and 59 browser tests and matched all 14 packaged files against the sources. See the [SHA-256 checksum](../dist/prompt-outline-navigator-1.7.2-chrome-web-store.zip.sha256).
+
+正式ZIPは57,279バイトです。単体テスト94件とブラウザーテスト59件が成功し、ZIP内の14ファイルをソースと照合しました。[SHA-256チェックサム](../dist/prompt-outline-navigator-1.7.2-chrome-web-store.zip.sha256)で確認できます。
+
 ## Version 1.7.1 / ChatGPT入力欄の重なり修正
 
 This patch limits composer widening when a ChatGPT side panel occupies part of the pane and restores the site's width when the editor or buttons would be obstructed. It covers the initial and conversation composers. Host access and extension permissions are unchanged.

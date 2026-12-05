@@ -929,7 +929,8 @@ test('composer stays reachable when a panel opens and its wrapper moves without 
 
   await shift.evaluate((wrapper) => { wrapper.classList.add('shifted'); });
   await expect.poll(async () => Math.round((await shift.boundingBox()).x)).toBe(Math.round(shiftBefore.x - 140));
-  expect((await shift.boundingBox()).width).toBe(shiftBefore.width);
+  // Compositor transforms can introduce floating-point noise in the bounding box.
+  expect((await shift.boundingBox()).width).toBeCloseTo(shiftBefore.width, 3);
   await expect(composer).toHaveAttribute(marker, /^\d+$/);
   expect((await composer.boundingBox()).width).toBeGreaterThan(768);
   await checkControls();

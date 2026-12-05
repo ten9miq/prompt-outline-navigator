@@ -24,13 +24,35 @@
     }
 
     observePositionChanges() {
-      window.addEventListener('scroll', this.boundScheduleActiveUpdate, { capture: true, passive: true });
-      window.addEventListener('resize', this.boundScheduleActiveUpdate, { passive: true });
+      const invalidate = () => this.invalidateActiveGeometry();
+      this.geometryResizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(invalidate);
+      window.addEventListener('scroll', ({ target }) => {
+        if (target === document || target === window || target === this.activeGeometry?.scroller ||
+            target?.contains?.(this.thread)) {
+          this.scheduleActiveUpdate();
+        } else if (target instanceof Element && this.thread?.contains(target) && !target.closest(SELECTORS.composer)) {
+          // An inner scroller can move an outline target relative to the conversation pane.
+          this.invalidateActiveGeometry();
+        }
+      }, { capture: true, passive: true });
+      window.addEventListener('resize', invalidate, { passive: true });
+      document.fonts?.addEventListener('loadingdone', invalidate);
+      for (const type of ['transitionend', 'transitioncancel', 'animationend', 'animationcancel']) {
+        document.addEventListener(type, ({ target }) => {
+          if (!target.classList?.contains('chatgpt-toc-target-highlight') &&
+              (this.thread?.contains(target) || target.contains?.(this.thread))) invalidate();
+        }, true);
+      }
       this.boundCancelNavigation ||= (event) => this.cancelNavigationOnUserInput(event);
       window.addEventListener('wheel', this.boundCancelNavigation, { capture: true, passive: true });
       window.addEventListener('touchstart', this.boundCancelNavigation, { capture: true, passive: true });
       window.addEventListener('pointerdown', this.boundCancelNavigation, { capture: true, passive: true });
       window.addEventListener('keydown', this.boundCancelNavigation, true);
+    }
+
+    invalidateActiveGeometry() {
+      this.activeGeometry = null;
+      this.scheduleActiveUpdate();
     }
 
     scheduleActiveUpdate() {
@@ -49,56 +71,87 @@
       return Boolean(element?.isConnected && this.thread?.contains(element));
     }
 
-    getLiveGroupRanges(viewportHeight) {
+    getLiveGroupRanges(viewportHeight = null) {
       const ranges = [];
-      const groupsWithAssistant = new Set();
       if (!this.thread?.isConnected) return ranges;
-      const assistants = this.source && this.source.kind !== 'conversation'
-        ? this.groups.map((group) => group.assistant).filter((element) => element?.isConnected)
-        : this.thread.querySelectorAll(SELECTORS.assistantMessage);
-      assistants.forEach((assistant) => {
-        const group = this.turnToGroup.get(assistant);
-        if (!group || groupsWithAssistant.has(group)) return;
-
-        const turn = this.source && this.source.kind !== 'conversation' ? null : assistant.closest(SELECTORS.conversationTurn);
-        const assistantRect = (turn || assistant).getBoundingClientRect();
-        if (assistantRect.bottom <= assistantRect.top) return;
-
+      const measured = new Map();
+      const readRect = (element) => {
+        if (!element) return null;
+        if (!measured.has(element)) measured.set(element, element.getBoundingClientRect());
+        return measured.get(element);
+      };
+      for (const group of this.groups) {
+        const assistant = this.isLiveConversationElement(group.assistant) ? group.assistant : null;
+        const turn = assistant && (!this.source || this.source.kind === 'conversation')
+          ? assistant.closest(SELECTORS.conversationTurn) : null;
+        const assistantRect = readRect(turn || assistant);
         const prompt = this.isLiveConversationElement(group.prompt) ? group.prompt : null;
         const promptTurn = prompt?.closest(SELECTORS.conversationTurn);
-        const promptRect = (promptTurn || prompt)?.getBoundingClientRect();
-        ranges.push({
-          group,
-          assistant,
-          top: promptRect ? Math.min(promptRect.top, assistantRect.top) : assistantRect.top,
-          bottom: Math.max(promptRect?.bottom ?? assistantRect.bottom, assistantRect.bottom)
-        });
-        groupsWithAssistant.add(group);
-      });
-
-      this.groups.forEach((group) => {
-        if (groupsWithAssistant.has(group)) return;
-        const prompt = this.isLiveConversationElement(group.prompt) ? group.prompt : null;
-        const promptTurn = prompt?.closest(SELECTORS.conversationTurn);
-        const promptRect = (promptTurn || prompt)?.getBoundingClientRect();
-        if (promptRect && promptRect.bottom > promptRect.top &&
-            promptRect.bottom >= 0 && promptRect.top <= viewportHeight) {
+        const promptRect = readRect(promptTurn || prompt);
+        if (assistantRect && assistantRect.bottom > assistantRect.top) {
+          ranges.push({
+            group,
+            assistant,
+            top: promptRect ? Math.min(promptRect.top, assistantRect.top) : assistantRect.top,
+            bottom: Math.max(promptRect?.bottom ?? assistantRect.bottom, assistantRect.bottom)
+          });
+        } else if (promptRect && promptRect.bottom > promptRect.top &&
+            (viewportHeight === null || (promptRect.bottom >= 0 && promptRect.top <= viewportHeight))) {
           ranges.push({ group, assistant: null, top: promptRect.top, bottom: promptRect.bottom });
         }
-      });
+      }
       return ranges;
     }
 
-    getActiveHeadingInRange(range, activationY) {
-      const targets = Array.from(range.group?.headings || range.assistant?.querySelectorAll(SELECTORS.headings) || [])
-        .filter((heading) => this.headingToTocItem.has(heading))
-        .filter((heading) => !shared.getWritingBlockDisclosure(heading))
-        .map((heading) => ({ element: heading, heading, group: range.group }));
-      return findActiveTrackingTarget(targets, activationY)?.heading || null;
+    observeGeometryElements(scroller) {
+      if (!this.geometryResizeObserver) return;
+      const next = new Set([this.thread, scroller].filter(Boolean));
+      for (const { assistant, prompt } of this.groups) {
+        for (const element of [assistant, prompt]) {
+          if (this.isLiveConversationElement(element)) {
+            next.add(element);
+            const turn = element.closest(SELECTORS.conversationTurn);
+            if (turn) next.add(turn);
+          }
+        }
+      }
+      this.observedGeometryElements?.forEach((element) => {
+        if (!next.has(element)) this.geometryResizeObserver.unobserve(element);
+      });
+      next.forEach((element) => {
+        if (!this.observedGeometryElements?.has(element)) this.geometryResizeObserver.observe(element);
+      });
+      this.observedGeometryElements = next;
+    }
+
+    getActiveScrollOffset(scroller) {
+      return (scroller?.scrollTop ?? window.scrollY) - shared.getScrollerViewportTop(scroller);
+    }
+
+    getActiveGeometry() {
+      if (this.activeGeometry && this.activeGeometry.scroller?.isConnected !== false) return this.activeGeometry;
+      const scroller = this.getConversationScrollContainer();
+      const offset = this.getActiveScrollOffset(scroller);
+      const ranges = this.getLiveGroupRanges();
+      for (const range of ranges) {
+        range.top += offset;
+        range.bottom += offset;
+      }
+      ranges.sort((left, right) => left.top - right.top || left.bottom - right.bottom);
+      this.observeGeometryElements(scroller);
+      this.updateEarlierPromptLoader();
+      return (this.activeGeometry = { scroller, ranges });
+    }
+
+    getActiveHeadingInRange(range, activationY, offset) {
+      range.headingPositions ??= range.group.headings
+        .filter((heading) => heading.isConnected && !shared.getWritingBlockDisclosure(heading))
+        .map((heading) => ({ target: heading, top: heading.getBoundingClientRect().top + offset }))
+        .sort((left, right) => left.top - right.top);
+      return findActiveTrackingTarget(range.headingPositions, activationY, true);
     }
 
     updateActiveFromScrollPosition() {
-      this.updateEarlierPromptLoader?.();
       if (!this.thread?.isConnected) {
         this.setActive(null, null);
         return;
@@ -107,17 +160,18 @@
         this.setActive(this.activeHeading, this.activeGroup);
         return;
       }
-      const scroller = this.getConversationScrollContainer?.();
-      const activationY = (scroller ? scroller.getBoundingClientRect().top + (scroller.clientTop || 0) : 0) +
-        getNavigationOffset(window.innerHeight);
-      const ranges = this.getLiveGroupRanges(window.innerHeight);
+      const { scroller, ranges } = this.getActiveGeometry();
+      const offset = this.getActiveScrollOffset(scroller);
+      const viewportHeight = window.innerHeight;
+      const activationY = (scroller?.scrollTop ?? window.scrollY) + getNavigationOffset(viewportHeight);
       const activeRange = findActiveGroupRange(
         ranges,
         activationY,
-        Math.max(96, window.innerHeight * 0.15)
+        Math.max(96, viewportHeight * 0.15),
+        { top: offset, bottom: offset + viewportHeight }
       );
       if (activeRange) {
-        const heading = this.getActiveHeadingInRange(activeRange, activationY);
+        const heading = this.getActiveHeadingInRange(activeRange, activationY, offset);
         this.setActive(heading, activeRange.group);
         return;
       }

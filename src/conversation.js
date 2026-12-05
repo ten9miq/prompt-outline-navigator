@@ -14,25 +14,43 @@
     shouldPreserveDisconnectedGroup,
     createArrow
   } = shared;
+  const SOURCE_ROOTS = [SELECTORS.thread, SELECTORS.conversationScroll, shared.EDITOR_SELECTOR, shared.FEED_SELECTOR].join(',');
+  const SOURCE_CONTENT = [SOURCE_ROOTS, SELECTORS.conversationIdentity, SELECTORS.conversationTurn,
+    SELECTORS.userMessage, SELECTORS.assistantMessage].join(',');
+  const VISIBILITY_ATTRIBUTES = new Set(['class', 'style', 'hidden', 'aria-hidden', 'inert', 'open', 'aria-modal']);
+
+  const onlyTocClassesChanged = (element, oldValue) => {
+    const classes = (value) => (value || '').split(/\s+/).filter((name) => name && !name.startsWith('chatgpt-toc-')).join(' ');
+    return classes(element.getAttribute('class')) === classes(oldValue);
+  };
+  const headingKey = (heading) => JSON.stringify([heading.tagName, shared.getOutlineText(heading)]);
 
   class ConversationMethods {
     observePage() {
-      const schedulePageSync = (records) => {
-        if (Array.isArray(records) && records.every((record) => {
-          const element = record.target instanceof Element ? record.target : record.target.parentElement;
-          return element?.closest('#chatgpt-toc-sidebar') || (record.type === 'childList' && this.thread?.contains(element) &&
-            [...record.addedNodes, ...record.removedNodes].every((node) => node.nodeType === 3));
-        })) return;
+      const schedulePageSync = () => {
         if (this.threadBindFrame !== null) return;
         this.threadBindFrame = requestAnimationFrame(() => {
           this.threadBindFrame = null;
-          this.refreshAppRoot();
-          this.bindCurrentThread();
-          this.updateSidebarAvailability();
-          this.updateEarlierPromptLoader();
+          this.syncPageContext();
         });
       };
-      this.pageObserver = new MutationObserver(schedulePageSync);
+      this.pageObserver = new MutationObserver((records) => {
+        for (const record of records) {
+          const element = record.target;
+          if (!(element instanceof Element) || this.sidebar.contains(element) ||
+              (record.attributeName === 'class' && onlyTocClassesChanged(element, record.oldValue))) continue;
+          const nodes = record.type === 'childList'
+            ? [...record.addedNodes, ...record.removedNodes].filter((node) => node instanceof Element)
+            : [];
+          if (record.type === 'childList' && !nodes.length) continue;
+          if (this.isComposerLayoutMutation(element, record.attributeName, nodes)) this.scheduleComposerLayout();
+          if (element.closest(SELECTORS.composer)) continue;
+          if (this.thread?.contains(element) && (record.attributeName === 'style' || nodes.length)) {
+            this.invalidateActiveGeometry();
+          }
+          if (this.pageSourceMayHaveChanged(element, record.attributeName, nodes)) schedulePageSync();
+        }
+      });
       window.addEventListener('popstate', schedulePageSync);
       window.addEventListener('hashchange', schedulePageSync);
       // SPA routers may update history after their final DOM mutation. Unlike
@@ -53,15 +71,63 @@
         childList: true,
         subtree: true,
         attributes: true,
+        attributeOldValue: true,
         attributeFilter: [...shared.SOURCE_ATTRIBUTES, 'data-chatgpt-composer', 'data-thread-find-composer',
-          'data-composer-placement', 'style', 'open', 'aria-modal']
+          'data-composer-placement', 'data-app-action-timeline-scroll', 'style', 'open', 'aria-modal']
       });
     }
 
-    bindCurrentThread() {
+    pageSourceMayHaveChanged(element, attribute, nodes) {
+      if (this.thread && !this.thread.isConnected) return true;
+      const inSource = this.thread?.contains(element);
+      if (!attribute) {
+        const selector = inSource ? SOURCE_ROOTS : `${SOURCE_CONTENT},main,[role="main"]`;
+        return nodes.some((node) => elementMatchesOrContains(node, selector));
+      }
+      if (VISIBILITY_ATTRIBUTES.has(attribute)) {
+        if (this.thread && element.contains(this.thread)) return true;
+        return !inSource && elementMatchesOrContains(element, SOURCE_CONTENT);
+      }
+      if (inSource) {
+        return element === this.thread || element.matches(SOURCE_ROOTS) ||
+          attribute === 'data-chatgpt-selection-conversation-id';
+      }
+      return elementMatchesOrContains(element, SOURCE_CONTENT) ||
+        Boolean(element.closest(SOURCE_ROOTS));
+    }
+
+    syncPageContext() {
+      const conversation = shared.findConversationRoot(document);
+      const source = shared.findTocSource(document, conversation);
+      this.conversationRoot = conversation;
+      this.refreshAppRoot(conversation);
+      this.bindCurrentThread(source);
+      this.updateSidebarAvailability();
+      this.updateEarlierPromptLoader();
+      this.invalidateActiveGeometry();
+    }
+
+    bindCurrentThread(nextSource = shared.findTocSource(document)) {
       const pathname = globalThis.location?.pathname || '';
-      const nextSource = shared.findTocSource(document);
-      if (!nextSource && this.source && this.sourcePath === pathname) { this.sourceAvailable = false; return; }
+      if (!nextSource && this.source && this.sourcePath === pathname) {
+        this.sourceAvailable = false;
+        if (this.thread && !this.thread.isConnected && this.source.kind === 'conversation') {
+          this.conversationObserver?.disconnect();
+          this.conversationObserver = null;
+          clearTimeout(this.structureSyncTimer);
+          this.structureSyncTimer = null;
+          this.structureSyncRequested = false;
+          this.dirtyAssistants.clear();
+          this.releaseLiveGroups(this.source);
+          this.geometryResizeObserver?.disconnect();
+          this.observedGeometryElements = null;
+          this.activeGeometry = null;
+          this.groupRecovery = null;
+          this.thread = null;
+          this.source = { kind: 'conversation', root: null };
+        }
+        return;
+      }
       const nextThread = nextSource?.root || null;
       const nextIdentity = nextSource?.kind === 'conversation' ? this.getConversationIdentity(nextThread)
         : `${nextSource?.kind || 'none'}:${pathname}`;
@@ -77,12 +143,8 @@
       this.conversationObserver?.disconnect();
       const sameConversation = nextSource?.kind === 'conversation' && this.source?.kind === 'conversation' &&
         nextIdentity === this.conversationIdentity;
-      if (sameConversation) {
-        for (const group of [...this.groups]) {
-          if (shouldPreserveDisconnectedGroup(group, nextSource)) this.disconnectGroupFromTurn(group);
-          else this.removeGroup(group);
-        }
-      } else this.clearConversation();
+      if (sameConversation) this.releaseLiveGroups(nextSource);
+      else this.clearConversation();
       this.thread = nextThread;
       this.source = nextSource;
       this.sourcePath = pathname;
@@ -100,6 +162,7 @@
         childList: true,
         characterData: true,
         attributes: true,
+        attributeOldValue: true,
         attributeFilter: shared.SOURCE_ATTRIBUTES,
         subtree: true
       });
@@ -109,7 +172,15 @@
       return shared.getConversationIdentity(thread, globalThis.location?.pathname || '');
     }
 
+    releaseLiveGroups(source) {
+      for (const group of [...this.groups]) {
+        if (shouldPreserveDisconnectedGroup(group, source)) this.disconnectGroupFromTurn(group);
+        else this.removeGroup(group);
+      }
+    }
+
     scanConversation() {
+      const tocScrollState = this.captureTocScrollState();
       const responsePairs = this.collectResponsePairs();
       responsePairs.forEach(({ assistant, prompt, key }, index) => {
         const group = (key && this.turnKeyToGroup.get(key)) ||
@@ -118,9 +189,11 @@
         if (group) this.bindGroupToTurn(group, assistant, prompt, key || null);
         else this.addGroup(assistant, index, prompt, key || null);
       });
+      this.rememberLiveGroupDestinations();
       this.updateGroupOrderAndLabels();
       this.updateEmptyState();
-      this.scheduleActiveUpdate();
+      this.restoreTocScrollState(tocScrollState);
+      this.invalidateActiveGeometry();
     }
 
     collectResponsePairs() {
@@ -179,7 +252,8 @@
       let structureChanged = false;
       for (const record of records) {
         const element = record.target instanceof Element ? record.target : record.target.parentElement;
-        if (!element) continue;
+        if (!element || element.closest(SELECTORS.composer) ||
+            (record.attributeName === 'class' && onlyTocClassesChanged(element, record.oldValue))) continue;
         const assistant = shared.getConversationMessageOwner(element, SELECTORS.assistantMessage, this.thread);
         const user = shared.getConversationMessageOwner(element, SELECTORS.userMessage, this.thread);
         const editor = element.closest(shared.EDITOR_SELECTOR);
@@ -211,7 +285,11 @@
         if (user) this.updatePrompt(user);
       }
       turnsToReconcile.forEach((assistant) => this.scheduleStructureSync(assistant));
-      immediateTurns.forEach((assistant) => this.reconcileAssistantTurn(assistant));
+      if (immediateTurns.size) {
+        const tocScrollState = this.captureTocScrollState();
+        immediateTurns.forEach((assistant) => this.reconcileAssistantTurn(assistant, false));
+        this.restoreTocScrollState(tocScrollState);
+      }
       if (structureChanged) this.scheduleStructureSync();
       if (this.pendingNavigationRequestId !== null && (structureChanged || turnsToReconcile.size)) this.flushStructureSync();
     }
@@ -235,9 +313,12 @@
       if (this.structureSyncRequested) { this.syncConversationStructure(); return; }
       const assistants = [...(this.dirtyAssistants || [])];
       this.dirtyAssistants?.clear();
+      if (!assistants.length) return;
+      const tocScrollState = this.captureTocScrollState();
       assistants.forEach((assistant) => {
-        if (assistant.isConnected && this.turnToGroup.has(assistant)) this.reconcileAssistantTurn(assistant);
+        if (assistant.isConnected && this.turnToGroup.has(assistant)) this.reconcileAssistantTurn(assistant, false);
       });
+      this.restoreTocScrollState(tocScrollState);
     }
 
     syncConversationStructure(options = {}) {
@@ -245,17 +326,25 @@
       this.structureSyncTimer = null;
       this.structureSyncRequested = false;
       if (!this.thread?.isConnected) {
-        this.bindCurrentThread();
+        this.syncPageContext();
         return;
       }
       if (!shared.isTocContent(this.thread)) return;
 
+      const tocScrollState = this.captureTocScrollState();
       const responsePairs = this.collectResponsePairs();
       const allAssistants = responsePairs.map((pair) => pair.assistant);
       const liveAssistants = new Set(allAssistants);
-      const previousGroups = [...this.groups];
+      const groupsPerTurn = new Map();
+      for (const { turn } of this.groups) if (turn) groupsPerTurn.set(turn, (groupsPerTurn.get(turn) || 0) + 1);
+      const pairsByTurn = new Map();
 
       responsePairs.forEach(({ assistant, prompt, key }, index) => {
+        const turn = assistant.closest(SELECTORS.conversationTurn);
+        if (turn) {
+          if (!pairsByTurn.has(turn)) pairsByTurn.set(turn, []);
+          pairsByTurn.get(turn).push(prompt);
+        }
         const group = (key && this.turnKeyToGroup.get(key)) ||
           this.turnToGroup.get(assistant) ||
           null;
@@ -268,9 +357,8 @@
         if (group.assistant && !liveAssistants.has(group.assistant)) {
           // A single live response slot replaced in place is regeneration,
           // whereas an omitted whole turn is eligible for history retention.
-          const replacedSlot = group.turn?.isConnected && previousGroups.filter((candidate) => candidate.turn === group.turn).length === 1 &&
-            responsePairs.some((pair) => pair.assistant.closest(SELECTORS.conversationTurn) === group.turn &&
-              (!group.prompt || pair.prompt === group.prompt));
+          const replacedSlot = group.turn?.isConnected && groupsPerTurn.get(group.turn) === 1 &&
+            pairsByTurn.get(group.turn)?.some((prompt) => !group.prompt || prompt === group.prompt);
           if (replacedSlot || (group.assistant.isConnected && this.thread.contains(group.assistant))) this.removeGroup(group);
           else if (shouldPreserveDisconnectedGroup(group, this.source)) this.disconnectGroupFromTurn(group);
           else this.removeGroup(group);
@@ -279,18 +367,25 @@
 
       const seenGroups = new Set();
       const orderedGroups = [];
-      allAssistants.forEach((assistant) => {
-        const key = this.getStableTurnKey(assistant);
+      responsePairs.forEach(({ assistant, key }) => {
         const group = (key && this.turnKeyToGroup.get(key)) || this.turnToGroup.get(assistant);
         if (group && !seenGroups.has(group)) {
           seenGroups.add(group);
           orderedGroups.push(group);
         }
       });
+      this.rememberLiveGroupDestinations();
       this.updateGroupOrderAndLabels(orderedGroups);
       this.dirtyAssistants?.clear();
       this.updateEmptyState();
-      this.scheduleActiveUpdate();
+      this.restoreTocScrollState(tocScrollState);
+      this.invalidateActiveGeometry();
+    }
+
+    rememberLiveGroupDestinations() {
+      const geometry = this.getNavigationGeometry();
+      if (!geometry) return;
+      for (const group of this.groups) this.rememberGroupDestination(group, null, geometry);
     }
 
     addGroup(assistant, index = this.groups.length, prompt = null, key = this.getStableTurnKey(assistant)) {
@@ -301,8 +396,6 @@
         this.setGroupPrompt(group, prompt);
         return group;
       }
-
-      const tocScrollState = this.captureTocScrollState();
 
       const section = document.createElement('section');
       section.className = 'toc-group';
@@ -349,7 +442,6 @@
       this.groups.splice(Math.min(index, this.groups.length), 0, group);
       this.tocContent.append(section);
       this.bindGroupToTurn(group, assistant, prompt, key);
-      this.restoreTocScrollState(tocScrollState);
       return group;
     }
 
@@ -359,10 +451,11 @@
 
     bindGroupToTurn(group, assistant, prompt, key) {
       const needsOutlineSync = assistant && (assistant !== group.assistant || this.dirtyAssistants?.has(assistant));
+      if (group.assistant && group.assistant !== assistant) this.cacheGroupHeadings(group);
       const previousGroup = assistant ? this.turnToGroup.get(assistant) : null;
       if (previousGroup && previousGroup !== group) {
         previousGroup.headings
-          .filter((heading) => heading.closest(SELECTORS.assistantMessage) === assistant)
+          .filter((heading) => heading.closest?.(SELECTORS.assistantMessage) === assistant)
           .forEach((heading) => this.removeHeading(previousGroup, heading));
         if (previousGroup.assistant === assistant) previousGroup.assistant = null;
         if (key && previousGroup.key === key) {
@@ -388,12 +481,10 @@
         group.promptText.hidden = !group.promptText.textContent;
         group.promptTextCaptured = Boolean(group.promptText.textContent);
       }
-      if (needsOutlineSync) this.reconcileAssistantTurn(assistant);
-      this.rememberGroupDestination(group);
+      if (needsOutlineSync) this.reconcileAssistantTurn(assistant, false);
     }
 
     disconnectGroupFromTurn(group) {
-      this.rememberGroupDestination(group);
       if (group.prompt) {
         this.detachPrompt(group, group.prompt);
         group.prompt = null;
@@ -402,9 +493,54 @@
         this.turnToGroup.delete(group.assistant);
         group.assistant = null;
       }
-      group.headings.forEach((heading) => {
-        if (!shared.isTextOutlineTarget(heading)) this.headingObserver?.unobserve(heading);
+      group.turn = null;
+      this.cacheGroupHeadings(group);
+    }
+
+    cacheGroupHeadings(group) {
+      group.headings = group.headings.map((heading) => {
+        if (shared.isCachedOutlineTarget(heading)) return heading;
+        const cached = shared.cacheOutlineTarget(heading);
+        this.reassignHeadingItem(group, heading, cached);
+        return cached;
       });
+    }
+
+    restoreCachedHeadingItems(group, current) {
+      if (!group.headings.some(shared.isCachedOutlineTarget)) return;
+      const currentByKey = new Map();
+      for (const heading of current) {
+        const key = headingKey(heading);
+        if (!currentByKey.has(key)) currentByKey.set(key, { headings: [], index: 0 });
+        currentByKey.get(key).headings.push(heading);
+      }
+      group.headings = group.headings.map((cached) => {
+        if (!shared.isCachedOutlineTarget(cached)) return cached;
+        const matches = currentByKey.get(headingKey(cached));
+        const heading = matches?.headings[matches.index++];
+        if (!heading) return cached;
+        this.reassignHeadingItem(group, cached, heading);
+        return heading;
+      });
+    }
+
+    reassignHeadingItem(group, previous, heading) {
+      if (!shared.isCachedOutlineTarget(previous) && !shared.isTextOutlineTarget(previous)) {
+        this.headingObserver?.unobserve(previous);
+      }
+      const item = this.headingToTocItem.get(previous);
+      if (item) {
+        this.headingToTocItem.delete(previous);
+        this.headingToTocItem.set(heading, item);
+        this.tocItemToHeading.set(item, heading);
+      }
+      this.headingToGroup.delete(previous);
+      this.headingToGroup.set(heading, group);
+      if (this.collapsedHeadings.delete(previous)) this.collapsedHeadings.add(heading);
+      if (this.activeHeading === previous) this.activeHeading = heading;
+      if (!shared.isCachedOutlineTarget(heading) && !shared.isTextOutlineTarget(heading)) {
+        this.headingObserver?.observe(heading);
+      }
     }
 
     removeGroup(group) {
@@ -413,6 +549,9 @@
         this.detachPrompt(group, group.prompt);
       }
       if (group.assistant) this.turnToGroup.delete(group.assistant);
+      group.turn = null;
+      group.prompt = null;
+      group.assistant = null;
       if (group.key && this.turnKeyToGroup.get(group.key) === group) {
         this.turnKeyToGroup.delete(group.key);
       }
@@ -451,7 +590,8 @@
           group.promptTextCaptured = true;
         }
       }
-      group.promptText.hidden = !group.promptText.textContent;
+      const hidePrompt = !group.promptText.textContent;
+      if (group.promptText.hidden !== hidePrompt) group.promptText.hidden = hidePrompt;
     }
 
     detachPrompt(group, prompt) {
@@ -475,34 +615,44 @@
     }
 
     updateGroupOrderAndLabels(fallbackOrder = this.groups) {
-      const tocScrollState = this.captureTocScrollState();
-      const live = [...new Set(fallbackOrder)].filter((group) => this.groups.includes(group));
+      const groups = new Set(this.groups);
+      const live = [...new Set(fallbackOrder)].filter((group) => groups.has(group));
       const liveSet = new Set(live);
-      const initialOrder = [...this.groups].sort((left, right) =>
+      const previous = (this.groupOrder || [...this.groups].sort((left, right) =>
         Number.isFinite(left.lastKnownScrollTop) && Number.isFinite(right.lastKnownScrollTop) &&
-        Math.abs(left.lastKnownScrollTop - right.lastKnownScrollTop) > 2 ? left.lastKnownScrollTop - right.lastKnownScrollTop : 0);
-      const previous = (this.groupOrder || initialOrder).filter((group) => this.groups.includes(group));
-      const knownLive = live.filter((group) => previous.includes(group));
+        Math.abs(left.lastKnownScrollTop - right.lastKnownScrollTop) > 2 ? left.lastKnownScrollTop - right.lastKnownScrollTop : 0))
+        .filter((group) => groups.has(group));
+      const previousSet = new Set(previous);
+      const knownLive = live.filter((group) => previousSet.has(group));
       let liveIndex = 0;
       const ordered = previous.map((group) => liveSet.has(group) ? knownLive[liveIndex++] : group);
+      let earlier = null;
+      let nextKnown = 0;
       for (const group of live) {
-        if (ordered.includes(group)) continue;
-        const next = live.slice(live.indexOf(group) + 1).find((candidate) => ordered.includes(candidate));
-        const earlier = live.slice(0, live.indexOf(group)).reverse().find((candidate) => ordered.includes(candidate));
+        if (group === knownLive[nextKnown]) {
+          nextKnown++;
+          earlier = group;
+          continue;
+        }
+        const next = knownLive[nextKnown];
         const position = Number.isFinite(group.lastKnownScrollTop) ? ordered.findIndex((candidate) =>
           !liveSet.has(candidate) && Number.isFinite(candidate.lastKnownScrollTop) && candidate.lastKnownScrollTop - group.lastKnownScrollTop > 2) : -1;
         const index = position >= 0 ? position : next ? ordered.indexOf(next) : earlier ? ordered.indexOf(earlier) + 1 : ordered.length;
         ordered.splice(index, 0, group);
+        earlier = group;
       }
       this.groups = ordered;
       this.groupOrder = [...ordered];
+      let nextSection = this.earlierPromptLoader?.isConnected ? this.earlierPromptLoader.nextElementSibling :
+        this.tocContent.firstElementChild;
       this.groups.forEach((group, index) => {
-        group.title.textContent = this.source?.kind === 'document' ? 'Document'
+        const title = this.source?.kind === 'document' ? 'Document'
           : `${this.source?.kind === 'feed' ? 'Message' : 'Prompt'} ${index + 1}`;
-        this.tocContent.append(group.section);
+        if (group.title.textContent !== title) group.title.textContent = title;
+        if (group.section !== nextSection) this.tocContent.insertBefore(group.section, nextSection || null);
+        nextSection = group.section.nextElementSibling;
       });
       this.updateEarlierPromptLoader();
-      this.restoreTocScrollState(tocScrollState);
     }
 
     updateEarlierPromptLoader() {
@@ -543,31 +693,29 @@
       return false;
     }
 
-    reconcileAssistantTurn(assistant) {
-      const tocScrollState = this.captureTocScrollState();
-      try {
-        const group = this.turnToGroup.get(assistant);
-        if (!group || !assistant.isConnected) return;
+    reconcileAssistantTurn(assistant, preserveScroll = true) {
+      const group = this.turnToGroup.get(assistant);
+      if (!group || !assistant.isConnected) return;
+      const tocScrollState = preserveScroll && this.captureTocScrollState();
+      const current = shared.collectOutlineTargets(assistant);
+      this.restoreCachedHeadingItems(group, current);
+      const currentSet = new Set(current);
+      for (const heading of group.headings) if (!currentSet.has(heading)) this.removeHeading(group, heading);
 
-        const current = shared.collectOutlineTargets(assistant);
-        const currentSet = new Set(current);
-        group.headings.filter((heading) => !currentSet.has(heading)).forEach((heading) => this.removeHeading(group, heading));
-
-        current.forEach((heading, index) => {
-          if (!this.headingToTocItem.has(heading)) this.addHeading(group, heading, index);
-          this.updateHeading(heading);
-        });
-
-        group.headings = current;
-        current.forEach((heading) => group.content.append(this.headingToTocItem.get(heading)));
-        this.refreshHeadingHierarchy(group);
-        this.scheduleActiveUpdate();
-      } finally {
-        this.restoreTocScrollState(tocScrollState);
+      let next = group.content.firstElementChild;
+      for (const heading of current) {
+        const item = this.headingToTocItem.get(heading) || this.addHeading(group, heading);
+        this.updateHeading(heading, false);
+        if (item !== next) group.content.insertBefore(item, next);
+        next = item.nextElementSibling;
       }
+      group.headings = current;
+      this.refreshHeadingHierarchy(group);
+      this.restoreTocScrollState(tocScrollState);
+      this.invalidateActiveGeometry();
     }
 
-    addHeading(group, heading, index) {
+    addHeading(group, heading) {
       const item = document.createElement('div');
       item.className = 'toc-item';
       item.tabIndex = 0;
@@ -578,18 +726,15 @@
       text.title = text.textContent;
       item.append(text);
 
-      const nextHeading = group.headings[index];
-      const nextItem = nextHeading ? this.headingToTocItem.get(nextHeading) : null;
-      group.content.insertBefore(item, nextItem || null);
-      group.headings.splice(index, 0, heading);
       this.headingToGroup.set(heading, group);
       this.headingToTocItem.set(heading, item);
       this.tocItemToHeading.set(item, heading);
       if (!shared.isTextOutlineTarget(heading)) this.headingObserver?.observe(heading);
+      return item;
     }
 
     removeHeading(group, heading) {
-      if (!shared.isTextOutlineTarget(heading)) this.headingObserver?.unobserve(heading);
+      if (!shared.isCachedOutlineTarget(heading) && !shared.isTextOutlineTarget(heading)) this.headingObserver?.unobserve(heading);
       const item = this.headingToTocItem.get(heading);
       item?.remove();
       this.headingToTocItem.delete(heading);
@@ -600,21 +745,20 @@
       if (this.activeHeading === heading) this.setActive(null, this.activeGroup);
     }
 
-    updateHeading(heading) {
-      const tocScrollState = this.captureTocScrollState();
-      try {
-        const item = this.headingToTocItem.get(heading);
-        if (!item) {
-          const assistant = heading.closest(SELECTORS.assistantMessage);
-          if (assistant) this.reconcileAssistantTurn(assistant);
-          return;
-        }
-        const text = item.querySelector('.toc-text');
-        text.textContent = shared.getOutlineText(heading);
-        text.title = text.textContent;
-      } finally {
-        this.restoreTocScrollState(tocScrollState);
+    updateHeading(heading, preserveScroll = true) {
+      const item = this.headingToTocItem.get(heading);
+      if (!item) {
+        const assistant = heading.closest(SELECTORS.assistantMessage);
+        if (assistant) this.reconcileAssistantTurn(assistant);
+        return;
       }
+      const text = item.querySelector('.toc-text');
+      const label = shared.getOutlineText(heading);
+      if (text.textContent === label) return;
+      const tocScrollState = preserveScroll && this.captureTocScrollState();
+      text.textContent = label;
+      text.title = label;
+      this.restoreTocScrollState(tocScrollState);
     }
 
     refreshHeadingHierarchy(group) {
@@ -623,11 +767,17 @@
         const level = shared.getOutlineLevel(heading);
         const next = group.headings[index + 1];
         const hasChildren = Boolean(next && shared.getOutlineLevel(next) > level);
-        item.classList.remove('toc-h1', 'toc-h2', 'toc-h3', 'toc-h4', 'toc-h5', 'toc-h6');
-        item.classList.add('toc-item', `toc-h${level}`);
-        item.style.setProperty('--toc-level', String(level));
-        item.setAttribute('aria-label', `Go to ${shared.getOutlineText(heading) || heading.tagName}`);
-        if (hasChildren) item.setAttribute('aria-expanded', String(!this.collapsedHeadings.has(heading)));
+        if (!item.classList.contains(`toc-h${level}`)) {
+          item.classList.remove('toc-h1', 'toc-h2', 'toc-h3', 'toc-h4', 'toc-h5', 'toc-h6');
+          item.classList.add(`toc-h${level}`);
+          item.style.setProperty('--toc-level', String(level));
+        }
+        const label = `Go to ${shared.getOutlineText(heading) || heading.tagName}`;
+        if (item.getAttribute('aria-label') !== label) item.setAttribute('aria-label', label);
+        const expanded = String(!this.collapsedHeadings.has(heading));
+        if (hasChildren) {
+          if (item.getAttribute('aria-expanded') !== expanded) item.setAttribute('aria-expanded', expanded);
+        }
         else item.removeAttribute('aria-expanded');
 
         let collapse = item.querySelector('.toc-collapse-icon');
@@ -648,9 +798,11 @@
     }
 
     setArrow(container, collapsed) {
-      container.replaceChildren(createArrow(collapsed ? 'right' : 'down'));
       const action = collapsed ? 'Expand' : 'Collapse';
-      container.setAttribute('aria-label', `${action} ${container.closest('.toc-item') ? 'subheadings' : 'prompt headings'}`);
+      const label = `${action} ${container.closest('.toc-item') ? 'subheadings' : 'prompt headings'}`;
+      if (container.firstElementChild && container.getAttribute('aria-label') === label) return;
+      container.replaceChildren(createArrow(collapsed ? 'right' : 'down'));
+      container.setAttribute('aria-label', label);
     }
 
     updateHeadingVisibility(group) {
@@ -658,7 +810,9 @@
       group.headings.forEach((heading) => {
         const level = shared.getOutlineLevel(heading);
         while (collapsedLevels.length && collapsedLevels.at(-1) >= level) collapsedLevels.pop();
-        this.headingToTocItem.get(heading).hidden = collapsedLevels.length > 0;
+        const item = this.headingToTocItem.get(heading);
+        const hidden = collapsedLevels.length > 0;
+        if (item.hidden !== hidden) item.hidden = hidden;
         if (this.collapsedHeadings.has(heading)) collapsedLevels.push(level);
       });
     }
@@ -688,6 +842,9 @@
       this.groupRecovery = null;
       this.headingObserver?.disconnect();
       this.promptObserver?.disconnect();
+      this.geometryResizeObserver?.disconnect();
+      this.observedGeometryElements = null;
+      this.activeGeometry = null;
       this.groups.forEach((group) => group.section.remove());
       this.earlierPromptLoader?.remove();
       this.earlierPromptLoader = null;
