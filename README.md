@@ -45,6 +45,8 @@ Writing blocks displayed as raw Markdown, including read-only copies in branched
 
 When a partial writing revision collapses the original document, its headings stay under the original prompt. The exception applies only to the document region linked to its own expand button, not unrelated hidden content. Selecting a heading in that region expands the original document and waits for any remount before scrolling. Collapsed headings are excluded from active-position tracking until expanded.
 
+In ChatGPT writing blocks, AI edits made via **Ask for changes** stay highlighted after the normal fade, including when you close and reopen the editor for the same revision. The highlight clears on the next edit or after a page reload. The extension also keeps the accent color on accepted suggestions while ChatGPT retains their change markers. Both work with the TOC shown or hidden.
+
 ### Gemini behavior and limitations
 
 Gemini groups sent prompts with their response headings and follows streaming headings, remounts, SPA conversation changes, and light/dark themes. Screen-reader labels, thinking panels, toolbars, navigation and composers are excluded from the outline. Attachment-only prompts remain usable as groups.

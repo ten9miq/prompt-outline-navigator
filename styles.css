@@ -292,6 +292,18 @@ body.chatgpt-toc-open > .chatgpt-toc-app-root [data-app-shell-titlebar="true"] {
 :where(body.chatgpt-toc-wide) .markdown h2 { margin-block: 10px 6px; }
 :where(body.chatgpt-toc-wide) .markdown h3 { margin-block: 5px 3px; }
 
+/* Keep ChatGPT's accent on committed AI edits until the editor clears their decorations. */
+:where(body.chatgpt-toc-wide)
+  [data-magic-edit-committed-preview="true"][data-me-role="sugg"] [data-me-change="delta"],
+:where(body.chatgpt-toc-wide)
+  [data-magic-edit-committed-preview="true"][data-me-role="sugg"]:not(:has([data-me-change="delta"])) {
+  color: var(--oai-wb-accent) !important;
+}
+
+::highlight(chatgpt-toc-writing-revision) {
+  color: var(--color-text-info);
+}
+
 #chatgpt-toc-sidebar {
   box-sizing: border-box;
   --toc-title-color: #1f2937;

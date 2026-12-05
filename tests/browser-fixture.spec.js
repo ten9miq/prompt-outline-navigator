@@ -258,6 +258,170 @@ test('partial writing revisions retain collapsed original outlines and expand th
   expect(errors).toEqual([]);
 });
 
+test('committed writing revisions keep ChatGPT’s accent until the editor clears their markers', async ({ page }) => {
+  await openConversationFixture(page);
+  await expect(page.locator('body')).toHaveClass(/\bchatgpt-toc-wide\b/);
+  await page.addStyleTag({ content: `
+    #revision-editor { color: rgb(30, 30, 30); --oai-wb-accent: rgb(5, 112, 210); }
+    #revision-editor [data-me-role="sugg"] { color: var(--oai-wb-accent); }
+    #revision-editor [data-me-role="sugg"] [data-me-change="delta"] { color: inherit; }
+    #revision-editor [data-me-role="orig"] [data-me-change="delta"] { color: rgb(150, 40, 40); }
+    #revision-editor [data-magic-edit-committed-preview="true"] { animation: native-revision-fade 1s ease-out 2s forwards; }
+    @keyframes native-revision-fade { to { color: inherit; } }
+  ` });
+  const editor = page.locator('#revision-editor');
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML('beforeend', `
+      <section id="revision-editor" role="dialog">
+        <div class="ProseMirror" contenteditable="true">
+          <p id="revision-previous" data-me-role="sugg" data-magic-edit-committed-preview="true">
+            <span id="revision-unmodified">Existing text</span> <span id="revision-delta" data-me-change="delta">Revised text</span>
+          </p>
+          <p id="revision-next">Next paragraph</p>
+          <p data-me-role="orig"><span id="revision-preview" data-me-change="delta">Pending change</span></p>
+        </div>
+      </section>
+    `);
+  });
+  const finishNativeFade = () => editor.evaluate((element) => {
+    element.getAnimations({ subtree: true }).find((animation) => animation.animationName === 'native-revision-fade').finish();
+  });
+  await finishNativeFade();
+  await expect(editor.locator('#revision-delta')).toHaveCSS('color', 'rgb(5, 112, 210)');
+  await expect(editor.locator('#revision-unmodified')).toHaveCSS('color', 'rgb(30, 30, 30)');
+  await expect(editor.locator('#revision-preview')).toHaveCSS('color', 'rgb(150, 40, 40)');
+
+  await editor.evaluate((element) => {
+    const previous = element.querySelector('#revision-previous');
+    previous.removeAttribute('data-magic-edit-committed-preview');
+    previous.removeAttribute('data-me-role');
+    const next = element.querySelector('#revision-next');
+    next.setAttribute('data-magic-edit-committed-preview', 'true');
+    next.setAttribute('data-me-role', 'sugg');
+    element.style.setProperty('--oai-wb-accent', 'rgb(122, 188, 254)');
+  });
+  await finishNativeFade();
+  await expect(editor.locator('#revision-delta')).toHaveCSS('color', 'rgb(30, 30, 30)');
+  await expect(editor.locator('#revision-delta')).toHaveText('Revised text');
+  await expect(editor.locator('#revision-next')).toHaveCSS('color', 'rgb(122, 188, 254)');
+});
+
+test('assistant writing highlights survive native span removal and clear on the next edit', async ({ page }) => {
+  await openConversationFixture(page);
+  await expect(page.locator('body')).toHaveClass(/\bchatgpt-toc-wide\b/);
+  const mount = (word) => page.evaluate((text) => {
+    document.body.insertAdjacentHTML('beforeend', `
+      <section data-writing-block-expanded style="--color-text-info: rgb(1, 105, 204)">
+        <div class="writing-block-editor">
+          <div role="textbox" class="ProseMirror" contenteditable="true" data-revision-fixture>
+            <p>The sample is <span class="text-info">${text}</span>.</p>
+          </div>
+        </div>
+      </section>
+    `);
+  }, word);
+  const editor = page.locator('[data-revision-fixture][contenteditable="true"]');
+  const retained = () => page.evaluate(() => {
+    const highlight = CSS.highlights.get('chatgpt-toc-writing-revision');
+    return highlight ? [...highlight].map((range) => range.toString()) : [];
+  });
+  const fade = (locator) => locator.locator('.text-info').evaluate((span) => {
+    span.className = 'text-inherit transition-colors duration-relaxed ease-basic motion-reduce:transition-none';
+  });
+  const unwrap = (locator) => locator.locator('.transition-colors').evaluate((span) => {
+    const paragraph = span.parentElement;
+    span.replaceWith(...span.childNodes);
+    paragraph.normalize();
+  });
+
+  await mount('blue');
+  await expect.poll(retained).toEqual([]);
+  await fade(editor);
+  await expect.poll(retained).toEqual(['blue']);
+  await unwrap(editor);
+  await expect.poll(retained).toEqual(['blue']);
+  await expect(editor).toHaveText('The sample is blue.');
+
+  await editor.locator('p').evaluate((paragraph) => paragraph.replaceWith(paragraph.cloneNode(true)));
+  await expect.poll(retained).toEqual(['blue']);
+  await editor.evaluate((element) => element.setAttribute('contenteditable', 'false'));
+  await mount('green');
+  await expect.poll(retained).toEqual([]);
+  await fade(editor);
+  await unwrap(editor);
+  await expect.poll(retained).toEqual(['green']);
+  await editor.evaluate((element) => {
+    element.firstElementChild.textContent = 'The sample is green now.';
+    element.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  });
+  await expect.poll(retained).toEqual([]);
+  await expect(editor).toHaveText('The sample is green now.');
+});
+
+test('assistant writing highlights follow the same revision between inline and expanded editors', async ({ page }) => {
+  await openConversationFixture(page);
+  await expect(page.locator('body')).toHaveClass(/\bchatgpt-toc-wide\b/);
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML('beforeend', `
+      <article data-dil-message-id="earlier">
+        <div data-client-defined-widget="writing_block" data-id="58316">
+          <div data-oai-writing-block-surface>
+            <div class="writing-block-editor"><div class="ProseMirror" contenteditable="false">
+              <p>The sample box is teal.</p>
+            </div></div>
+          </div>
+        </div>
+      </article>
+      <article data-dil-message-id="latest">
+        <div data-client-defined-widget="writing_block" data-id="58316">
+          <div data-oai-writing-block-surface></div>
+        </div>
+      </article>
+      <section data-writing-block-expanded="fixture&#10;turn&#10;58316">
+        <div class="writing-block-editor"><div class="ProseMirror" contenteditable="true">
+          <p>The sample box is <span class="text-info">teal</span>.</p>
+        </div></div>
+      </section>
+    `);
+  });
+  const expanded = page.locator('[data-writing-block-expanded]');
+  const retained = () => page.evaluate(() =>
+    [...(CSS.highlights.get('chatgpt-toc-writing-revision') || [])].map((range) => {
+      const root = range.startContainer.parentElement;
+      return { text: range.toString(), expanded: !!root.closest('[data-writing-block-expanded]'),
+        revision: root.closest('[data-dil-message-id]')?.getAttribute('data-dil-message-id') || null };
+    }));
+  await expanded.locator('.text-info').evaluate((span) => {
+    span.className = 'text-inherit transition-colors duration-relaxed ease-basic motion-reduce:transition-none';
+  });
+  await expect.poll(retained).toEqual([{ text: 'teal', expanded: true, revision: null }]);
+  await expanded.locator('p').evaluate((paragraph) => { paragraph.textContent = 'The sample box is teal.'; });
+  await expect.poll(retained).toEqual([{ text: 'teal', expanded: true, revision: null }]);
+
+  await expanded.evaluate((element) => {
+    const inline = document.querySelector('[data-dil-message-id="latest"] [data-oai-writing-block-surface]');
+    inline.append(element.firstElementChild);
+    element.remove();
+  });
+  await expect.poll(retained).toEqual([{ text: 'teal', expanded: false, revision: 'latest' }]);
+  await page.locator('[data-dil-message-id="latest"] [data-oai-writing-block-surface]').evaluate((inline) => {
+    const panel = document.createElement('section');
+    panel.setAttribute('data-writing-block-expanded', 'fixture\nturn\n58316');
+    panel.append(inline.firstElementChild);
+    document.body.append(panel);
+  });
+  await expect.poll(retained).toEqual([{ text: 'teal', expanded: true, revision: null }]);
+
+  await expanded.evaluate((panel) => {
+    const latest = document.querySelector('[data-dil-message-id="latest"]');
+    latest.setAttribute('data-dil-message-id', 'next');
+    const inline = latest.querySelector('[data-oai-writing-block-surface]');
+    inline.append(panel.firstElementChild.cloneNode(true));
+    panel.remove();
+  });
+  await expect.poll(retained).toEqual([]);
+});
+
 test('browser fixture completes its anonymized conversation checks', async ({ page }) => {
   const pageErrors = [];
   const consoleErrors = [];

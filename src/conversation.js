@@ -25,9 +25,220 @@
   };
   const headingKey = (heading) => JSON.stringify([heading.tagName, shared.getOutlineText(heading)]);
 
+  const WRITING_REVISION_HIGHLIGHT = 'chatgpt-toc-writing-revision';
+  const WRITING_EDITOR = '.writing-block-editor .ProseMirror[contenteditable="true"]';
+  const LIVE_REVISION = 'span.text-info';
+  const FADING_REVISION =
+    'span.text-inherit.transition-colors.duration-relaxed.ease-basic[class~="motion-reduce:transition-none"]';
+  const INLINE_WRITING_SURFACE = '[data-oai-writing-block-surface]';
+  const EXPANDED_WRITING_BLOCK = 'data-writing-block-expanded';
+  const WRITING_SURFACE = `${INLINE_WRITING_SURFACE},[${EXPANDED_WRITING_BLOCK}]`;
+  const WRITING_WIDGET = '[data-client-defined-widget="writing_block"][data-id]';
+  const WRITING_MESSAGE_ID = 'data-dil-message-id';
+
+  function writingRevisionLocation(editor) {
+    const expandedKey = editor.closest(`[${EXPANDED_WRITING_BLOCK}]`)?.getAttribute(EXPANDED_WRITING_BLOCK);
+    let widget = editor.closest(WRITING_WIDGET);
+    if (expandedKey && !widget) {
+      // The portal key contains the widget ID. Its inline card is a placeholder while open.
+      const widgetId = expandedKey.split('\n').at(-1);
+      const placeholders = [...document.querySelectorAll(`${WRITING_WIDGET}[data-id="${CSS.escape(widgetId)}"]`)]
+        .filter((element) => element.querySelector(INLINE_WRITING_SURFACE) &&
+          !element.querySelector('.writing-block-editor'));
+      if (placeholders.length === 1) [widget] = placeholders;
+    }
+    const messageId = widget?.closest(`[${WRITING_MESSAGE_ID}]`)?.getAttribute(WRITING_MESSAGE_ID);
+    return messageId ? { messageId, widgetId: widget.getAttribute('data-id'), expandedKey } : null;
+  }
+
+  function sameWritingRevision(first, second) {
+    return second?.messageId === first.messageId && second.widgetId === first.widgetId &&
+      (!first.expandedKey || !second.expandedKey || first.expandedKey === second.expandedKey);
+  }
+
+  function revisionTextNodes(editor) {
+    const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    let start = 0;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const end = start + node.length;
+      if (start !== end) nodes.push({ node, start, end });
+      start = end;
+    }
+    return nodes;
+  }
+
+  function keepWritingRevisionHighlight() {
+    const highlights = globalThis.CSS?.highlights;
+    if (!highlights || typeof globalThis.Highlight !== 'function' ||
+        globalThis.location?.hostname === 'gemini.google.com') return null;
+    let revision = null;
+
+    const clear = () => {
+      revision = null;
+      observer.disconnect();
+      highlights.delete(WRITING_REVISION_HIGHLIGHT);
+    };
+    const detach = () => {
+      revision.editor = null;
+      observer.disconnect();
+      highlights.delete(WRITING_REVISION_HIGHLIGHT);
+    };
+    const discardIfInactive = () => {
+      if (!revision) return;
+      if (revision.path !== location.pathname) {
+        clear();
+      } else if (revision.editor && (!revision.editor.isConnected || !revision.editor.isContentEditable)) {
+        if (revision.location && revision.offsets) {
+          detach();
+        } else {
+          clear();
+        }
+      }
+    };
+
+    const update = () => {
+      const { editor } = revision;
+      const text = editor.textContent;
+      if (editor.querySelector(LIVE_REVISION)) {
+        // A streaming revision may still change its text before its cue fades.
+        if (revision.offsets) highlights.delete(WRITING_REVISION_HIGHLIGHT);
+        revision.text = text;
+        revision.offsets = null;
+        return;
+      }
+      if (text !== revision.text) {
+        clear();
+        return;
+      }
+
+      const nodes = revisionTextNodes(editor);
+      if (!revision.offsets) {
+        // ChatGPT briefly switches its native diff spans to this class before unwrapping them.
+        // Capture that transition so other uses of the generic text-info class stay untouched.
+        revision.offsets = nodes.filter(({ node }) => node.parentElement.closest(FADING_REVISION))
+          .map(({ start, end }) => ({ start, end }));
+        if (!revision.offsets.length) {
+          clear();
+          return;
+        }
+        revision.location = writingRevisionLocation(editor);
+      }
+
+      // Rebuild the ranges when ProseMirror unwraps the spans or splits text nodes.
+      const highlight = new Highlight();
+      let index = 0;
+      for (const { start, end } of revision.offsets) {
+        while (nodes[index].end <= start) index++;
+        const first = nodes[index];
+        while (nodes[index].end < end) index++;
+        const last = nodes[index];
+        const range = document.createRange();
+        range.setStart(first.node, start - first.start);
+        range.setEnd(last.node, end - last.start);
+        highlight.add(range);
+      }
+      highlights.set(WRITING_REVISION_HIGHLIGHT, highlight);
+    };
+    const observer = new MutationObserver(() => {
+      discardIfInactive();
+      if (revision?.editor) update();
+    });
+
+    const observeEditor = (editor) => {
+      revision.editor = editor;
+      revision.surface = editor.closest(WRITING_SURFACE);
+      observer.observe(editor, {
+        childList: true, characterData: true, subtree: true, attributes: true,
+        attributeFilter: ['class', 'contenteditable']
+      });
+    };
+    const start = (cue) => {
+      const editor = cue?.closest(WRITING_EDITOR);
+      if (!editor?.isConnected || editor === revision?.editor || !editor.closest(WRITING_SURFACE)) return;
+      const location = writingRevisionLocation(editor);
+      if (revision?.location && revision.offsets && sameWritingRevision(revision.location, location) &&
+          editor.textContent === revision.text) {
+        if (!revision.editor) observeEditor(editor);
+        return;
+      }
+      clear();
+      revision = { editor, path: globalThis.location.pathname, text: editor.textContent, offsets: null, location };
+      observeEditor(editor);
+    };
+    const restore = () => {
+      if (!revision) return;
+      if (revision.editor) {
+        if (!revision.offsets) return;
+        const surface = revision.editor.closest(WRITING_SURFACE);
+        const range = highlights.get(WRITING_REVISION_HIGHLIGHT)?.values().next().value;
+        // Moving the same editor to or from the portal can collapse a live DOM Range.
+        if (surface === revision.surface && !range?.collapsed) return;
+        if (surface !== revision.surface && !revision.location) {
+          clear();
+          return;
+        }
+        const location = writingRevisionLocation(revision.editor);
+        if (revision.location && !location) {
+          detach();
+          return;
+        }
+        if (revision.location && !sameWritingRevision(revision.location, location)) {
+          clear();
+          return;
+        }
+        revision.surface = surface;
+        if (location?.expandedKey && revision.location) revision.location.expandedKey = location.expandedKey;
+        update();
+        return;
+      }
+      const candidates = [...document.querySelectorAll(WRITING_EDITOR)]
+        .filter((editor) => editor.closest(WRITING_SURFACE) && shared.isTocContent(editor))
+        .map((editor) => ({ editor, location: writingRevisionLocation(editor) }))
+        .filter((candidate) => candidate.location?.widgetId === revision.location.widgetId);
+      const same = candidates.find(({ location }) => sameWritingRevision(revision.location, location));
+      if (!same) {
+        if (candidates.length) clear();
+        return;
+      }
+      if (same.editor.textContent !== revision.text) {
+        clear();
+        return;
+      }
+      if (same.location.expandedKey) revision.location.expandedKey = same.location.expandedKey;
+      observeEditor(same.editor);
+      if (!same.editor.querySelector(LIVE_REVISION)) update();
+    };
+    return {
+      discardIfInactive,
+      restore,
+      handleMutation(record) {
+        if ((record.attributeName === EXPANDED_WRITING_BLOCK || record.attributeName === WRITING_MESSAGE_ID) &&
+            revision?.editor && record.target.contains(revision.editor) && revision.location) {
+          const location = writingRevisionLocation(revision.editor);
+          if (location && !sameWritingRevision(revision.location, location)) clear();
+        }
+        if (record.attributeName === 'class' && record.target.matches(LIVE_REVISION)) start(record.target);
+        if (record.attributeName === 'contenteditable' && record.target.matches(WRITING_EDITOR)) {
+          start(record.target.querySelector(LIVE_REVISION));
+        }
+        for (const node of record.addedNodes) {
+          if (!(node instanceof Element)) continue;
+          if (node.matches(LIVE_REVISION)) start(node);
+          else start(node.querySelector(`${WRITING_EDITOR} ${LIVE_REVISION}`));
+        }
+      },
+      clearOnEdit(event) {
+        if (revision?.editor.contains(event.target)) clear();
+      }
+    };
+  }
+
   class ConversationMethods {
     observePage() {
+      const writingRevision = keepWritingRevisionHighlight();
       const schedulePageSync = () => {
+        writingRevision?.discardIfInactive();
         if (this.threadBindFrame !== null) return;
         this.threadBindFrame = requestAnimationFrame(() => {
           this.threadBindFrame = null;
@@ -35,10 +246,12 @@
         });
       };
       this.pageObserver = new MutationObserver((records) => {
+        writingRevision?.discardIfInactive();
         for (const record of records) {
           const element = record.target;
           if (!(element instanceof Element) || this.sidebar.contains(element) ||
               (record.attributeName === 'class' && onlyTocClassesChanged(element, record.oldValue))) continue;
+          writingRevision?.handleMutation(record);
           const nodes = record.type === 'childList'
             ? [...record.addedNodes, ...record.removedNodes].filter((node) => node instanceof Element)
             : [];
@@ -50,6 +263,7 @@
           }
           if (this.pageSourceMayHaveChanged(element, record.attributeName, nodes)) schedulePageSync();
         }
+        writingRevision?.restore();
       });
       window.addEventListener('popstate', schedulePageSync);
       window.addEventListener('hashchange', schedulePageSync);
@@ -58,6 +272,7 @@
       window.navigation?.addEventListener('currententrychange', schedulePageSync);
       window.addEventListener('resize', schedulePageSync, { passive: true });
       const syncEditedContent = (event) => {
+        writingRevision?.clearOnEdit(event);
         const editor = event.target.closest?.(shared.EDITOR_SELECTOR);
         const card = event.target.closest?.(shared.WRITING_BLOCK_SELECTOR);
         if (this.thread && ((this.thread.contains(event.target) && (editor || card)) || card?.contains(this.thread))) {
@@ -73,7 +288,8 @@
         attributes: true,
         attributeOldValue: true,
         attributeFilter: [...shared.SOURCE_ATTRIBUTES, 'data-chatgpt-composer', 'data-thread-find-composer',
-          'data-composer-placement', 'data-app-action-timeline-scroll', 'style', 'open', 'aria-modal']
+          'data-composer-placement', 'data-app-action-timeline-scroll', 'style', 'open', 'aria-modal',
+          EXPANDED_WRITING_BLOCK, WRITING_MESSAGE_ID]
       });
     }
 
