@@ -1280,6 +1280,108 @@ test('draft attachments and hover controls do not toggle the composer width', as
   await expect.poll(width).toBe(900);
 });
 
+test('the TOC hover preview overlays the composer without shrinking it', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openConversationFixture(page);
+  await expect(page.locator('#results')).toHaveClass(/\bpass\b/);
+  const sidebar = page.locator('#chatgpt-toc-sidebar');
+  await page.getByRole('button', { name: 'Unpin table of contents' }).click();
+  await page.mouse.move(100, 400);
+  await expect(sidebar).toHaveAttribute('aria-hidden', 'true');
+  await page.evaluate(() => {
+    const app = document.getElementById('app');
+    app.style.position = 'relative';
+    app.insertAdjacentHTML('beforeend', `
+      <main id="hover-composer-pane" style="position:absolute;inset:220px 0 auto 240px;max-width:none;padding:0">
+        <div style="width:100%;max-width:600px;margin:auto">
+          <form data-chatgpt-composer style="width:100%">
+            <textarea aria-label="Chat input" style="display:block;box-sizing:border-box;width:100%;height:56px"></textarea>
+          </form>
+        </div>
+      </main>
+    `);
+    const editor = document.querySelector('#hover-composer-pane textarea');
+    editor.addEventListener('input', () => { editor.style.height = '80px'; });
+  });
+  const composer = page.locator('#hover-composer-pane form');
+  const editor = composer.getByRole('textbox');
+  const width = () => composer.evaluate((element) => element.getBoundingClientRect().width);
+  const sidebarLeft = () => sidebar.evaluate((element) => Math.round(element.getBoundingClientRect().left));
+  await expect.poll(width).toBe(1000);
+  await editor.click({ position: { x: 12, y: 16 } });
+  await page.mouse.move(1279, 400);
+  await expect(sidebar).toHaveAttribute('aria-hidden', 'false');
+  await expect.poll(sidebarLeft).toBe(1080);
+  await page.keyboard.type('Keep typing');
+  await expect(editor).toHaveCSS('height', '80px');
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await width()).toBe(1000);
+  const box = await composer.boundingBox();
+  expect(box.x + box.width).toBeGreaterThan(await sidebarLeft());
+
+  await page.mouse.move(100, 400);
+  await expect(sidebar).toHaveAttribute('aria-hidden', 'true');
+  await expect.poll(sidebarLeft).toBe(1280);
+  expect(await width()).toBe(1000);
+
+  await page.mouse.move(1279, 400);
+  await page.getByRole('button', { name: 'Pin table of contents' }).click();
+  await expect.poll(width).toBe(840);
+  await editor.click({ position: { x: 12, y: 16 } });
+  await expect(editor).toBeFocused();
+});
+
+test('a long draft keeps its width while the editor is clipped and scrolled', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openConversationFixture(page);
+  await expect(page.locator('#results')).toHaveClass(/\bpass\b/);
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML('beforeend', `
+      <main id="long-draft-pane" style="position:fixed;z-index:70;top:180px;left:100px;width:900px;max-width:none;padding:0">
+        <div style="width:100%;max-width:600px;margin:auto">
+          <form data-chatgpt-composer style="width:100%">
+            <div style="max-height:160px;overflow-y:auto">
+              <div data-composer-markdown contenteditable="true" role="textbox" aria-label="Message"
+                  style="min-height:40px;line-height:24px;white-space:pre-wrap;overflow-wrap:anywhere"></div>
+            </div>
+            <button type="button">Send</button>
+          </form>
+        </div>
+      </main>
+    `);
+  });
+  const form = page.locator('#long-draft-pane form');
+  const editor = form.getByRole('textbox');
+  const marker = 'data-chatgpt-toc-composer-width';
+  await expect(form).toHaveAttribute(marker, '');
+  const widths = await form.evaluate(async (form, marker) => {
+    const editor = form.querySelector('[data-composer-markdown]');
+    const scroller = editor.parentElement;
+    const changes = [];
+    const observer = new MutationObserver((records) => changes.push(...records.map((record) => record.oldValue)));
+    observer.observe(form, { attributes: true, attributeFilter: [marker], attributeOldValue: true });
+    const link = document.createElement('a');
+    link.href = 'https://example.com/project';
+    link.textContent = 'project';
+    editor.replaceChildren('\n\naslack\n\n> ' + 'a'.repeat(600), link,
+      'a'.repeat(1000) + '\n\n' + '> adsf\n>\n'.repeat(18) + '\nadsf\n\n'.repeat(8) + '\n'.repeat(12));
+    const samples = [];
+    for (const scrollTop of [0, scroller.scrollHeight, 0]) {
+      scroller.scrollTop = scrollTop;
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      samples.push(form.getBoundingClientRect().width);
+    }
+    observer.disconnect();
+    const editorBox = editor.getBoundingClientRect();
+    const scrollerBox = scroller.getBoundingClientRect();
+    return { clippedAtCenter: editorBox.top + editorBox.height / 2 > scrollerBox.bottom, changes, samples };
+  }, marker);
+  expect(widths).toEqual({ clippedAtCenter: true, changes: [], samples: [900, 900, 900] });
+  await editor.click({ position: { x: 24, y: 16 } });
+  await expect(editor).toBeFocused();
+  await form.getByRole('button', { name: 'Send' }).click({ trial: true });
+});
+
 test('composer stays reachable when a panel opens and its wrapper moves without resizing', async ({ page }) => {
   await page.setViewportSize({ width: 1645, height: 900 });
   await openConversationFixture(page);
@@ -1389,6 +1491,17 @@ test('composer restores its native width when its pane or control hit targets ar
   await expect(form.locator('textarea')).toBeFocused();
   await expect(groups).toHaveCount(groupCount);
   await page.locator('#guard-opaque-overlay').evaluate((overlay) => { overlay.remove(); });
+  await expect(form).toHaveAttribute(marker, '');
+  expect((await form.boundingBox()).width).toBe(wide.width);
+
+  // The same obstruction at either width is unrelated to widening.
+  await page.evaluate(({ x, y, width, height }) => {
+    const overlay = document.createElement('div');
+    overlay.id = 'guard-unavoidable-overlay';
+    overlay.style.cssText = `position:fixed;z-index:100;left:${x}px;top:${y}px;width:${width}px;height:${height}px;background:#ccc`;
+    document.body.append(overlay);
+  }, wide);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await expect(form).toHaveAttribute(marker, '');
   expect((await form.boundingBox()).width).toBe(wide.width);
 });

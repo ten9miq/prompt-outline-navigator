@@ -1,5 +1,15 @@
 # Releases / リリース
 
+## Version 1.7.6 / ChatGPT入力欄の幅を長文入力中も維持
+
+The ChatGPT composer keeps its width when you paste and scroll a long draft or type while the outline is temporarily shown on hover. The width still adjusts when a pinned panel or a narrower window reduces the available space.
+
+ChatGPTで長文を貼り付けてスクロールしたり、目次をホバーで一時表示したまま入力したりしても、入力欄の幅を維持します。パネルの固定やウィンドウ縮小で利用可能な領域が狭まれば、入力欄の幅を調整します。
+
+The formal Chrome Web Store ZIP is 60,895 bytes. Release verification passed 94 unit tests and 68 browser tests and matched all 14 packaged files against the sources. See the [SHA-256 checksum](../dist/prompt-outline-navigator-1.7.6-chrome-web-store.zip.sha256).
+
+正式なChromeウェブストア用ZIPは60,895バイトです。単体テスト94件、ブラウザーテスト68件が成功し、ZIP内の14ファイルをソースと照合しました。[SHA-256チェックサム](../dist/prompt-outline-navigator-1.7.6-chrome-web-store.zip.sha256)で確認できます。
+
 ## Version 1.7.5 / ChatGPT添付時の入力欄の幅修正
 
 The ChatGPT composer keeps its width when you attach a file or hover over its controls. It still adjusts when a side panel or a narrower window reduces the available space.
