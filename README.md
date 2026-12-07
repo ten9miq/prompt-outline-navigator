@@ -6,7 +6,7 @@ A live table-of-contents and navigation sidebar for ChatGPT and Gemini conversat
 
 Prompt Outline Navigator is an independent project and is not affiliated with or endorsed by OpenAI or Google.
 
-**Latest release** · [v1.7.5](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.7.5) keeps the ChatGPT composer width stable when attaching files and hovering over attachment controls. The GitHub release includes the ZIP and its SHA-256 checksum.
+**Latest release** · [v1.7.6](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.7.6) keeps the ChatGPT composer at a stable width when pasting and scrolling long drafts or when typing while the outline is temporarily shown on hover. The GitHub release includes the ZIP and its SHA-256 checksum.
 
 [Privacy Policy](PRIVACY.md)
 

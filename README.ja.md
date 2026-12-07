@@ -6,7 +6,7 @@ ChatGPTとGeminiの会話に、リアルタイムで更新される目次とナ�
 
 Prompt Outline Navigatorは独立したプロジェクトであり、OpenAIやGoogleとの提携や、両社による承認を受けたものではありません。
 
-**最新リリース** · [v1.7.5](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.7.5)では、ChatGPTでファイルを添付したり、ホバーで添付の操作ボタンを表示したりしても、入力欄の幅を維持します。GitHubのリリースにはZIPとSHA-256チェックサムを添付しています。
+**最新リリース** · [v1.7.6](https://github.com/ten9miq/prompt-outline-navigator/releases/tag/v1.7.6)では、ChatGPTで長文を貼り付けてスクロールしたり、目次をホバーで一時表示したまま入力したりしても、入力欄の幅を維持します。GitHubのリリースにはZIPとSHA-256チェックサムを添付しています。
 
 [プライバシーポリシー](PRIVACY.ja.md)
 
