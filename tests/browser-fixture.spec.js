@@ -1034,7 +1034,7 @@ test('multiple composer panes lift local caps without changing dialog boundaries
   await expect.poll(() => page.locator('#second-pane form').evaluate((e) => e.getBoundingClientRect().width)).toBe(500);
 });
 
-test('project menus and settings keep the width of the composer and chat list behind them', async ({ page }) => {
+test('project menus, tooltips and settings keep the width of the composer and chat list behind them', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await openConversationFixture(page);
   await expect(page.locator('#results')).toHaveClass(/\bpass\b/);
@@ -1055,21 +1055,23 @@ test('project menus and settings keep the width of the composer and chat list be
   const widths = () => layout.evaluate((e) =>
     [...e.children].map((element) => element.getBoundingClientRect().width));
   await expect.poll(widths).toEqual([900, 900]);
-  const covered = await layout.locator('button').evaluate(async (button) => {
-    const box = button.getBoundingClientRect();
-    const wrapper = document.createElement('div');
-    wrapper.setAttribute('data-radix-popper-content-wrapper', '');
-    wrapper.style.cssText = `position:fixed;z-index:90;left:${box.left - 20}px;top:${box.top - 20}px;width:160px;height:100px`;
-    wrapper.innerHTML = '<div role="menu" style="width:100%;height:100%;background:white"><div role="menuitem">Project settings</div></div>';
-    document.body.append(wrapper);
-    const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    return !!hit?.closest('[role="menu"]');
-  });
-  expect(covered).toBe(true);
-  expect(await widths()).toEqual([900, 900]);
-  await page.locator('[data-radix-popper-content-wrapper]').evaluate((element) => element.remove());
-  await expect.poll(widths).toEqual([900, 900]);
+  for (const popup of [{ role: 'menu' }, { role: 'tooltip' }, { role: 'tooltip', nested: true }]) {
+    const covered = await layout.locator('button').evaluate(async (button, { role, nested }) => {
+      const box = button.getBoundingClientRect();
+      const wrapper = document.createElement('div');
+      wrapper.setAttribute('data-radix-popper-content-wrapper', '');
+      wrapper.style.cssText = `position:fixed;z-index:90;left:${box.left - 20}px;top:${box.top - 20}px;width:160px;height:100px`;
+      wrapper.innerHTML = `<div role="${role}" style="width:100%;height:100%;background:white"><span>Project settings</span></div>`;
+      (nested ? button.form : document.body).append(wrapper);
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return wrapper.contains(hit);
+    }, popup);
+    expect(covered).toBe(true);
+    expect(await widths()).toEqual([900, 900]);
+    await page.locator('[data-radix-popper-content-wrapper]').evaluate((element) => element.remove());
+    await expect.poll(widths).toEqual([900, 900]);
+  }
 
   await page.evaluate(async () => {
     document.body.style.pointerEvents = 'none';
@@ -1096,6 +1098,94 @@ test('project menus and settings keep the width of the composer and chat list be
   await expect.poll(widths).toEqual([900, 900]);
   await expect(layout.locator('button')).toHaveCSS('pointer-events', 'auto');
 });
+
+for (const native of [true, false]) {
+  test(`${native ? 'Native' : 'ARIA'} modal keeps validated composer width within the available pane`, async ({ page }) => {
+    await page.setViewportSize({ width: 1645, height: 900 });
+    await openConversationFixture(page);
+    await expect(page.locator('#results')).toHaveClass(/\bpass\b/);
+    await page.evaluate(() => {
+      document.body.insertAdjacentHTML('beforeend', `
+        <main id="modal-width-pane" style="position:fixed;z-index:70;top:220px;left:100px;width:calc(100vw - 320px);max-width:none;padding:0">
+          <div id="modal-width-cap" style="width:100%;max-width:640px;margin:auto">
+            <form data-chatgpt-composer style="display:flex;width:100%">
+              <textarea aria-label="Chat input" style="flex:1;min-height:40px"></textarea>
+              <button type="button">Voice</button>
+            </form>
+          </div>
+          <aside hidden style="position:absolute;inset:0 0 0 auto;width:150px;background:white"></aside>
+        </main>
+      `);
+    });
+    const pane = page.locator('#modal-width-pane');
+    const composer = pane.locator('form');
+    const marker = 'data-chatgpt-toc-composer-width';
+    const width = () => composer.evaluate((element) => Math.round(element.getBoundingClientRect().width));
+    const settleLayout = () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect.poll(width).toBe(1316);
+
+    await page.evaluate((native) => {
+      const modal = document.createElement(native ? 'dialog' : 'section');
+      modal.id = 'composer-modal';
+      modal.innerHTML = '<button>Dismiss dialog</button>';
+      const pane = document.getElementById('modal-width-pane');
+      if (native) {
+        document.body.append(modal);
+        modal.showModal();
+      } else {
+        modal.setAttribute('role', 'dialog');
+        modal.setAttribute('aria-modal', 'true');
+        modal.style.cssText = 'position:fixed;z-index:90;inset:0;background:#fff8';
+        document.body.append(modal);
+        pane.inert = true;
+        pane.setAttribute('aria-hidden', 'true');
+        modal.querySelector('button').focus();
+      }
+    }, native);
+    await settleLayout();
+    expect(await width()).toBe(1316);
+    await expect(page.getByRole('button', { name: 'Dismiss dialog' })).toBeFocused();
+    expect(await composer.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      return !!document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest('#composer-modal');
+    })).toBe(true);
+
+    await pane.locator('aside').evaluate((panel) => { panel.hidden = false; });
+    await expect.poll(width).toBe(1025);
+    await expect(composer).toHaveAttribute(marker, '1025');
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expect.poll(width).toBe(660);
+    await expect(composer).toHaveAttribute(marker, '660');
+    await pane.locator('aside').evaluate((panel) => { panel.hidden = true; });
+    await expect.poll(width).toBe(960);
+
+    // A different route or composer cannot reuse the old wrapper override.
+    if (native) {
+      await composer.evaluate((element) => {
+        const replacement = document.createElement('form');
+        replacement.setAttribute('data-chatgpt-composer', '');
+        replacement.style.cssText = 'display:flex;width:100%';
+        replacement.append(...element.childNodes);
+        element.replaceWith(replacement);
+      });
+    } else {
+      await page.evaluate(() => history.pushState({}, '', '/c/after-modal-navigation'));
+    }
+    await expect.poll(width).toBe(640);
+    await expect(pane.locator('#modal-width-cap')).not.toHaveAttribute(marker);
+    await page.evaluate(() => {
+      document.getElementById('composer-modal').remove();
+      const pane = document.getElementById('modal-width-pane');
+      pane.inert = false;
+      pane.removeAttribute('aria-hidden');
+    });
+    await expect.poll(width).toBe(960);
+    const input = pane.getByRole('textbox', { name: 'Chat input' });
+    await input.click();
+    await expect(input).toBeFocused();
+    await pane.getByRole('button', { name: 'Voice' }).click({ trial: true });
+  });
+}
 
 test('composer stays reachable when a panel opens and its wrapper moves without resizing', async ({ page }) => {
   await page.setViewportSize({ width: 1645, height: 900 });
