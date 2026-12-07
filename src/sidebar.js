@@ -18,6 +18,7 @@
   const COMPOSER_WIDTH_ATTRIBUTE = 'data-chatgpt-toc-composer-width';
   const COMPOSER_PANE = 'main,[role="main"],aside,[role="complementary"],nav,dialog,[role="dialog"],[role="alertdialog"],[data-app-action-timeline-scroll],[data-app-shell-focus-area],[data-app-shell-frame],.chatgpt-toc-app-root';
   const SIDE_PANEL = 'aside,nav,[role="navigation"],[role="complementary"],[data-app-shell-left-panel-appearance],[data-app-shell-right-panel]';
+  const TOC_HOVER_LAYER = 'body:not(.chatgpt-toc-open) :is(#chatgpt-toc-sidebar,#chatgpt-toc-hover-edge)';
   const TOOLTIP = '[role="tooltip"]';
   const POPUP = `dialog,[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],${TOOLTIP},[popover]`;
   const POPUP_HIT_REGION = `${POPUP},[data-radix-popper-content-wrapper]:has(${POPUP})`;
@@ -41,27 +42,46 @@
   }
 
   function composerControlsAreClear(composer) {
+    const viewport = { top: 0, bottom: document.documentElement.clientHeight };
+    const verticalClips = new Map([[document.body, viewport]]);
+    const visibleRange = (element) => {
+      if (verticalClips.has(element)) return verticalClips.get(element);
+      let range = visibleRange(element.parentElement);
+      const style = getComputedStyle(element);
+      if (style.overflowY !== 'visible' && style.display !== 'contents') {
+        const box = element.getBoundingClientRect();
+        range = { top: Math.max(range.top, box.top), bottom: Math.min(range.bottom, box.bottom) };
+      }
+      verticalClips.set(element, range);
+      return range;
+    };
     for (const control of composer.querySelectorAll(COMPOSER_CONTROL)) {
       const box = control.getBoundingClientRect();
-      const top = Math.max(0, box.top);
-      const bottom = Math.min(document.documentElement.clientHeight, box.bottom);
       const style = getComputedStyle(control);
-      if (box.width < 1 || bottom <= top || style.visibility !== 'visible' ||
+      if (box.width < 1 || style.visibility !== 'visible' ||
           style.pointerEvents === 'none' || style.opacity === '0') continue;
+      // An expanded draft can be much taller than its scrollport. Probe only
+      // within the visible strip, including while a composer is expanding.
+      const clip = visibleRange(control.parentElement);
+      const top = Math.max(clip.top, box.top);
+      const bottom = Math.min(clip.bottom, box.bottom);
+      if (bottom <= top) continue;
       const y = (top + bottom) / 2;
       const inset = Math.min(8, box.width / 2);
       const xs = control.matches('button,[role="button"],input[type="submit"]')
         ? [(box.left + box.right) / 2]
         : [box.left + inset, (box.left + box.right) / 2, box.right - inset];
       for (const x of xs) {
-        const hit = document.elementsFromPoint(x, y).find((element) => {
+        const hits = document.elementsFromPoint(x, y);
+        const hit = hits.find((element) => {
+          if (element.closest(TOC_HOVER_LAYER)) return false;
           // Include the popup's positioning wrapper when skipping unrelated overlays.
           const layer = element.closest(POPUP_HIT_REGION);
           return !layer || layer.contains(composer) || (composer.contains(layer) && !layer.matches(TOOLTIP_HIT_REGION));
         });
-        // The composer manages its own overlapping controls. Only an outside hit
-        // or a point outside the viewport can make the current width unsafe.
-        if (!composer.contains(hit)) return false;
+        // An external surface obstructs a control only if the control is
+        // actually present beneath it in the hit stack.
+        if (hit && !composer.contains(hit) && hits.some((element) => control.contains(element))) return false;
       }
     }
     return true;
@@ -112,12 +132,21 @@
 
   function fitComposerWidth(composer, pane, roots, panels, previousWidth) {
     const measure = () => measureComposer(composer, pane, roots, panels);
-    const controlsAreClear = () => previousWidth !== undefined || composerControlsAreClear(composer);
-    setComposerWidth(roots, previousWidth ?? '');
+    const preferNativeIfClear = (expandedWidth) => {
+      if (previousWidth !== undefined || composerControlsAreClear(composer)) return;
+      setComposerWidth(roots, null);
+      // An obstruction that remains at the native width cannot be fixed here.
+      if (!composerFits(measure()) || !composerControlsAreClear(composer)) setComposerWidth(roots, expandedWidth);
+    };
+    const preferredWidth = previousWidth ?? '';
+    setComposerWidth(roots, preferredWidth);
     const wide = measure();
-    if (composerFits(wide) && controlsAreClear()) return;
+    if (composerFits(wide)) {
+      preferNativeIfClear(preferredWidth);
+      return;
+    }
     setComposerWidth(roots, null);
-    if (composerFits(wide) || !CSS.supports('width: attr(data-chatgpt-toc-composer-width px)')) return;
+    if (!CSS.supports('width: attr(data-chatgpt-toc-composer-width px)')) return;
     const native = measure();
     if (!composerFits(native) || wide.width <= native.width) return;
     // Infer how each edge moves with width, then validate the actual result.
@@ -136,8 +165,10 @@
     }
     const cap = Math.floor(native.width + fraction * (wide.width - native.width));
     if (cap < native.width - EDGE_TOLERANCE) return;
-    setComposerWidth(roots, String(cap));
-    if (!composerFits(measure()) || !controlsAreClear()) setComposerWidth(roots, null);
+    const limitedWidth = String(cap);
+    setComposerWidth(roots, limitedWidth);
+    if (composerFits(measure())) preferNativeIfClear(limitedWidth);
+    else setComposerWidth(roots, null);
   }
 
   function findComposerModal() {
@@ -506,7 +537,7 @@
       });
       this.composerElements = composers.map(({ composer }) => composer);
       const roots = new Set();
-      const panels = [...document.querySelectorAll(SIDE_PANEL)];
+      const panels = [...document.querySelectorAll(SIDE_PANEL)].filter((panel) => !panel.closest(TOC_HOVER_LAYER));
       const observed = new Set(panels);
       const groups = [];
       for (const { composer, blocked } of composers) {
