@@ -1,5 +1,15 @@
 # Releases / リリース
 
+## Version 1.7.4 / ChatGPT入力欄の幅調整
+
+ChatGPT composers keep their width when tooltips, menus, or modal dialogs open. They still adjust when a side panel or a narrower window reduces the available space, including while a dialog is open.
+
+ChatGPTでは、ツールチップ、メニュー、モーダルダイアログを開いても背面の入力欄の幅を維持します。ダイアログの表示中も、サイドパネルやウィンドウ縮小で利用可能な領域が狭まれば、入力欄の幅を調整します。
+
+The formal Chrome Web Store ZIP is 60,404 bytes. Release verification passed 94 unit tests and 65 browser tests and matched all 14 packaged files against the sources. See the [SHA-256 checksum](../dist/prompt-outline-navigator-1.7.4-chrome-web-store.zip.sha256).
+
+正式なChromeウェブストア用ZIPは60,404バイトです。単体テスト94件とブラウザーテスト65件が成功し、ZIP内の14ファイルをソースと照合しました。[SHA-256チェックサム](../dist/prompt-outline-navigator-1.7.4-chrome-web-store.zip.sha256)で確認できます。
+
 ## Version 1.7.3 / 文章ブロックの青字保持とプロジェクトの幅修正
 
 ChatGPT writing blocks keep the highlight on AI-edited text until the next edit. Closing and reopening the editor for the same revision preserves the highlight. Project menus and the Project settings dialog keep the background input and chat list at their existing widths.
