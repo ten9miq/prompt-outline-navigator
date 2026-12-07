@@ -1187,6 +1187,99 @@ for (const native of [true, false]) {
   });
 }
 
+test('draft attachments and hover controls do not toggle the composer width', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openConversationFixture(page);
+  await expect(page.locator('#results')).toHaveClass(/\bpass\b/);
+  const marker = 'data-chatgpt-toc-composer-width';
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML('beforeend', `
+      <style>
+        #width-attachment { position: relative; width: 122px; height: 84px; background: #ddd; }
+        #width-attachment button { position: absolute; top: 0; right: 0; opacity: 0; pointer-events: none; }
+        #width-attachment:hover button, #width-attachment:focus-within button { opacity: 1; pointer-events: auto; }
+        #attachment-width-hint { position: absolute; z-index: 1; left: 0; top: 84px; width: 24px; height: 30px; }
+      </style>
+      <main id="attachment-width-pane" style="position:fixed;z-index:70;top:220px;left:100px;width:900px;max-width:none;padding:0">
+        <div style="width:100%;max-width:600px;margin:auto">
+          <form data-chatgpt-composer style="position:relative;width:100%">
+            <textarea aria-label="Message" style="display:block;box-sizing:border-box;width:100%;height:40px"></textarea>
+            <button type="button">Send</button>
+          </form>
+        </div>
+      </main>
+    `);
+  });
+  const composer = page.locator('#attachment-width-pane form');
+  const attachment = page.locator('#width-attachment');
+  const width = () => composer.evaluate((element) => Math.round(element.getBoundingClientRect().width));
+  await expect.poll(width).toBe(900);
+  await composer.evaluate((form) => {
+    form.insertAdjacentHTML('afterbegin', '<div id="width-attachment">mock.txt <button type="button" aria-label="Remove attachment">×</button></div>');
+    const card = form.querySelector('#width-attachment');
+    const tooltip = document.createElement('div');
+    tooltip.setAttribute('role', 'tooltip');
+    tooltip.style.cssText = 'position:fixed;z-index:90;top:180px;left:250px';
+    tooltip.textContent = 'mock.txt';
+    const hint = document.createElement('span');
+    hint.id = 'attachment-width-hint';
+    const removeHoverElements = () => {
+      tooltip.remove();
+      hint.remove();
+    };
+    card.addEventListener('pointerenter', () => {
+      document.body.append(tooltip);
+      if (card.hasAttribute('data-show-hint')) form.append(hint);
+    });
+    card.addEventListener('pointerleave', removeHoverElements);
+    card.querySelector('button').addEventListener('click', () => {
+      removeHoverElements();
+      card.remove();
+    });
+  });
+  const remove = attachment.getByRole('button', { name: 'Remove attachment' });
+  await expect(remove).toHaveCSS('pointer-events', 'none');
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect.soft(await width(), 'attaching a file preserves the expanded width').toBe(900);
+  expect.soft(await composer.getAttribute(marker)).toBe('');
+
+  await composer.evaluate((form, attribute) => {
+    const changes = [];
+    const observer = new MutationObserver((records) => {
+      changes.push(...records.map((record) => record.oldValue));
+    });
+    observer.observe(form, { attributes: true, attributeFilter: [attribute], attributeOldValue: true });
+    form.readWidthChanges = () => {
+      observer.disconnect();
+      return changes;
+    };
+  }, marker);
+  // This point is over the card at native width and outside it at expanded width.
+  // Keeping the pointer here catches layout changes that repeatedly flip hover state.
+  await page.mouse.move(280, 250);
+  const samples = await composer.evaluate(async (form) => {
+    const widths = new Set();
+    for (let frame = 0; frame < 30; frame += 1) {
+      await new Promise(requestAnimationFrame);
+      widths.add(Math.round(form.getBoundingClientRect().width));
+    }
+    return { widths: [...widths], changes: form.readWidthChanges() };
+  });
+  expect.soft(samples).toEqual({ widths: [900], changes: [] });
+
+  await attachment.evaluate((card) => card.setAttribute('data-show-hint', ''));
+  await attachment.hover();
+  await expect(remove).toHaveCSS('pointer-events', 'auto');
+  expect(await composer.getByRole('textbox').evaluate((input) => {
+    const box = input.getBoundingClientRect();
+    return document.elementFromPoint(box.left + 8, box.top + box.height / 2)?.id;
+  })).toBe('attachment-width-hint');
+  await expect.poll(width).toBe(900);
+  await remove.click();
+  await expect(attachment).toHaveCount(0);
+  await expect.poll(width).toBe(900);
+});
+
 test('composer stays reachable when a panel opens and its wrapper moves without resizing', async ({ page }) => {
   await page.setViewportSize({ width: 1645, height: 900 });
   await openConversationFixture(page);

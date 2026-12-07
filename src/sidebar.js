@@ -40,14 +40,14 @@
     }
   }
 
-  function composerControlsAreReachable(composer) {
+  function composerControlsAreClear(composer) {
     for (const control of composer.querySelectorAll(COMPOSER_CONTROL)) {
       const box = control.getBoundingClientRect();
       const top = Math.max(0, box.top);
       const bottom = Math.min(document.documentElement.clientHeight, box.bottom);
       const style = getComputedStyle(control);
       if (box.width < 1 || bottom <= top || style.visibility !== 'visible' ||
-          (style.pointerEvents === 'none' && control.matches(':disabled,[aria-disabled="true"]'))) continue;
+          style.pointerEvents === 'none' || style.opacity === '0') continue;
       const y = (top + bottom) / 2;
       const inset = Math.min(8, box.width / 2);
       const xs = control.matches('button,[role="button"],input[type="submit"]')
@@ -59,7 +59,9 @@
           const layer = element.closest(POPUP_HIT_REGION);
           return !layer || layer.contains(composer) || (composer.contains(layer) && !layer.matches(TOOLTIP_HIT_REGION));
         });
-        if (!control.contains(hit)) return false;
+        // The composer manages its own overlapping controls. Only an outside hit
+        // or a point outside the viewport can make the current width unsafe.
+        if (!composer.contains(hit)) return false;
       }
     }
     return true;
@@ -110,10 +112,10 @@
 
   function fitComposerWidth(composer, pane, roots, panels, previousWidth) {
     const measure = () => measureComposer(composer, pane, roots, panels);
-    const controlsAreReachable = () => previousWidth !== undefined || composerControlsAreReachable(composer);
+    const controlsAreClear = () => previousWidth !== undefined || composerControlsAreClear(composer);
     setComposerWidth(roots, previousWidth ?? '');
     const wide = measure();
-    if (composerFits(wide) && controlsAreReachable()) return;
+    if (composerFits(wide) && controlsAreClear()) return;
     setComposerWidth(roots, null);
     if (composerFits(wide) || !CSS.supports('width: attr(data-chatgpt-toc-composer-width px)')) return;
     const native = measure();
@@ -135,7 +137,7 @@
     const cap = Math.floor(native.width + fraction * (wide.width - native.width));
     if (cap < native.width - EDGE_TOLERANCE) return;
     setComposerWidth(roots, String(cap));
-    if (!composerFits(measure()) || !controlsAreReachable()) setComposerWidth(roots, null);
+    if (!composerFits(measure()) || !controlsAreClear()) setComposerWidth(roots, null);
   }
 
   function findComposerModal() {
