@@ -366,6 +366,8 @@
       }
 
       this.conversationObserver?.disconnect();
+      this.readingAnchor = null;
+      this.manualScrollUntil = 0;
       const sameConversation = nextSource?.kind === 'conversation' && this.source?.kind === 'conversation' &&
         nextIdentity === this.conversationIdentity;
       if (sameConversation) {
@@ -1095,7 +1097,7 @@
       this.structureSyncTimer = null;
       this.structureSyncRequested = false;
       this.dirtyAssistants?.clear();
-      this.smoothScrollCleanup?.();
+      this.smoothScrollCleanup?.(true);
       this.navigationRequestId += 1;
       this.pendingNavigationRequestId = null;
       this.groupRecovery = null;

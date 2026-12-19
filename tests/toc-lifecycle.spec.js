@@ -183,6 +183,63 @@ test('scrolling 100 turns reuses measured ranges and sidebar scrolling leaves th
   expect(errors).toEqual([]);
 });
 
+test('wheel input interrupts a long native TOC animation and its pending corrections', async ({ page }) => {
+  const body = Array.from({ length: 100 }, (_, i) =>
+    turn('t' + i, `<h2>Target ${i}</h2><p style="height:950px">Body</p>`)).join('');
+  const errors = await openFixture(page, body);
+  await page.mouse.move(250, 150);
+  await item(page, 'Target 95').evaluate(el => el.click());
+  const position = () => page.locator('#thread').evaluate(el => el.scrollTop);
+  await expect.poll(position, { intervals: [20] }).toBeGreaterThan(500);
+  await page.mouse.wheel(0, -120);
+  await expect.poll(() => page.evaluate(() => __toc.pendingNavigationRequestId)).toBeNull();
+  await frames(page);
+  const stopped = await position();
+  expect(stopped).toBeLessThan(80000);
+  await page.waitForTimeout(1400);
+  expect(Math.abs(await position() - stopped)).toBeLessThanOrEqual(2);
+  await page.mouse.wheel(0, -150);
+  await expect.poll(position).toBeLessThan(stopped - 100);
+  expect(errors).toEqual([]);
+});
+
+for (const scenario of ['none', 'auto', 'remount']) {
+  test(`manual reading position survives prepended history (${scenario})`, async ({ page }) => {
+    const body = Array.from({ length: 80 }, (_, i) =>
+      turn('t' + i, `<h2>Section ${i}</h2><p style="height:500px">Body</p>`)).join('');
+    const errors = await openFixture(page, body);
+    const thread = page.locator('#thread');
+    await thread.evaluate((el, mode) => {
+      el.style.overflowAnchor = mode;
+      el.scrollTop = el.scrollHeight / 2;
+    }, scenario === 'auto' ? 'auto' : 'none');
+    await frames(page);
+    const start = await thread.evaluate(el => el.scrollTop);
+    await page.mouse.move(250, 150);
+    await page.mouse.wheel(0, -320);
+    await expect.poll(() => thread.evaluate(el => el.scrollTop)).toBeLessThan(start - 250);
+    await frames(page, 2);
+    const anchor = await page.evaluate(() => {
+      const article = document.elementFromPoint(250, 150).closest('article');
+      return { key: article.dataset.turnKey, top: article.getBoundingClientRect().top };
+    });
+    const position = () => page.locator(`[data-turn-key="${anchor.key}"]`).evaluate(el => el.getBoundingClientRect().top);
+    await thread.evaluate((el, { earlier, scenario }) => {
+      if (scenario === 'remount') el.innerHTML = earlier + el.innerHTML;
+      else el.insertAdjacentHTML('afterbegin', earlier);
+    }, { earlier: turn('earlier', '<h2>Earlier</h2><p style="height:2600px">History</p>'), scenario });
+    await expect(labels(page)).toHaveCount(81);
+    await frames(page);
+    expect(Math.abs(await position() - anchor.top)).toBeLessThanOrEqual(2);
+    await thread.evaluate((el, later) => el.insertAdjacentHTML('beforeend', later),
+      turn('later', '<h2>Later</h2><p style="height:1400px">New response</p>'));
+    await expect(labels(page)).toHaveCount(82);
+    await frames(page);
+    expect(Math.abs(await position() - anchor.top)).toBeLessThanOrEqual(2);
+    expect(errors).toEqual([]);
+  });
+}
+
 test('virtualized duplicate headings keep collapse and navigation without holding old DOM', async ({ page }) => {
   const oldTurn = turn('a', `<h2 id="duplicate-first">Repeated</h2><h3>First subheading</h3>
     <p style="height:250px">First section</p><h2 id="duplicate-second">Repeated</h2>

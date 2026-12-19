@@ -29,6 +29,7 @@
       window.addEventListener('scroll', ({ target }) => {
         if (target === document || target === window || target === this.activeGeometry?.scroller ||
             target?.contains?.(this.thread)) {
+          if (this.manualScrollUntil > performance.now()) this.manualScrollPending = true;
           this.scheduleActiveUpdate();
         } else if (target instanceof Element && this.thread?.contains(target) && !target.closest(SELECTORS.composer)) {
           // An inner scroller can move an outline target relative to the conversation pane.
@@ -62,6 +63,7 @@
         try {
           this.updateActiveFromScrollPosition();
         } finally {
+          this.manualScrollPending = false;
           this.preserveTocScrollOnActiveUpdate = false;
         }
       });
@@ -138,9 +140,36 @@
         range.bottom += offset;
       }
       ranges.sort((left, right) => left.top - right.top || left.bottom - right.bottom);
+      if (this.readingAnchor) this.restoreReadingAnchor(scroller, ranges);
       this.observeGeometryElements(scroller);
       this.updateEarlierPromptLoader();
       return (this.activeGeometry = { scroller, ranges });
+    }
+
+    restoreReadingAnchor(scroller, ranges) {
+      const anchor = this.readingAnchor;
+      this.readingAnchor = null;
+      if (!scroller || anchor.scroller.deref() !== scroller || performance.now() > this.manualScrollUntil ||
+          this.pendingNavigationRequestId !== null || scroller.scrollTop !== anchor.scrollTop ||
+          scroller.clientHeight !== anchor.viewport || scroller.clientWidth !== anchor.width) return;
+      // Only compensate a change entirely above the reading position. If the
+      // site, browser or user has already scrolled, leave that position alone.
+      const growth = scroller.scrollHeight - anchor.height;
+      if (Math.abs(growth) <= 2) {
+        this.readingAnchor = anchor;
+        return;
+      }
+      const group = anchor.group.deref();
+      const range = ranges.find(candidate => candidate.group === group);
+      if (!range) {
+        // All visible turns can be remounted in the same update as the
+        // prepend. Wait for their existing groups to bind to the new nodes.
+        if (group && this.structureSyncRequested) this.readingAnchor = anchor;
+        return;
+      }
+      const shift = range.top - anchor.top;
+      if (Math.abs(shift - growth) > 2 || Math.abs(shift) <= 2) return;
+      scroller.scrollTo({ top: anchor.scrollTop + shift, behavior: 'instant' });
     }
 
     getActiveHeadingInRange(range, activationY, offset) {
@@ -170,6 +199,13 @@
         Math.max(96, viewportHeight * 0.15),
         { top: offset, bottom: offset + viewportHeight }
       );
+      if (this.manualScrollPending && scroller && activeRange?.group.key && this.manualScrollUntil > performance.now()) {
+        this.readingAnchor = {
+          scroller: new WeakRef(scroller), group: new WeakRef(activeRange.group), top: activeRange.top,
+          scrollTop: scroller.scrollTop, height: scroller.scrollHeight,
+          viewport: scroller.clientHeight, width: scroller.clientWidth
+        };
+      }
       if (activeRange) {
         const heading = this.getActiveHeadingInRange(activeRange, activationY, offset);
         this.setActive(heading, activeRange.group);

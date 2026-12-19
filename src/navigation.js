@@ -9,6 +9,8 @@
 
   class NavigationMethods {
     handleTocClick(event) {
+      this.manualScrollUntil = 0;
+      this.readingAnchor = null;
       const earlierPromptLoader = event.target.closest('.toc-load-earlier');
       if (earlierPromptLoader) {
         this.cancelPendingNavigation?.();
@@ -446,11 +448,16 @@
       const onEnd = (event) => {
         if (event.target === eventTarget) { ended = true; endTop = scroller.scrollTop; endLeft = scroller.scrollLeft; }
       };
-      const cleanup = () => {
+      const cleanup = (interrupt = false) => {
         cancelled = true;
         if (frame !== null) cancelAnimationFrame(frame);
         eventTarget.removeEventListener?.('scrollend', onEnd);
         if (this.smoothScrollCleanup === cleanup) this.smoothScrollCleanup = null;
+        // Removing the listener alone leaves Chrome's smooth scroll running.
+        // Stop only the animation we started, without suppressing user input.
+        if (interrupt && !ended && scroller.isConnected !== false) {
+          scroller.scrollTo({ top: scroller.scrollTop, left: scroller.scrollLeft, behavior: 'instant' });
+        }
       };
       this.smoothScrollCleanup = cleanup;
       eventTarget.addEventListener?.('scrollend', onEnd);
@@ -493,7 +500,7 @@
     }
 
     cancelPendingNavigation() {
-      this.smoothScrollCleanup?.();
+      this.smoothScrollCleanup?.(true);
       this.groupRecovery = null;
       if (this.pendingNavigationRequestId === null) return;
       this.navigationRequestId += 1;
@@ -504,6 +511,12 @@
       if (event.type === 'keydown' &&
           !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ', 'Spacebar'].includes(event.key)) return;
       this.cancelPendingNavigation();
+      if (this.source?.kind === 'conversation' && ['chatgpt.com', 'chat.openai.com'].includes(globalThis.location?.hostname) &&
+          !event.target?.closest?.(`#chatgpt-toc-sidebar,${SELECTORS.composer}`)) {
+        const now = performance.now();
+        if (now > this.manualScrollUntil) this.readingAnchor = null;
+        this.manualScrollUntil = now + 1500;
+      }
     }
 
     flashDestination(element) {
