@@ -1,5 +1,19 @@
 # Releases / リリース
 
+## Version 1.7.7 / ChatGPTのメモリ使用量とスクロール位置の改善
+
+The outline releases detached ChatGPT responses from its update queue and uses less memory when replacing many headings. It reuses an existing entry when a single response in the same identifiable turn reappears with a new message ID. Separate responses remain accessible.
+
+ChatGPTで画面から取り除かれた回答を更新待ちの一覧から外し、大量の見出しを置き換える際のメモリ使用量を削減しました。同じターンと識別でき、回答が1件だけの場合は、再描画でメッセージIDが変わっても既存の目次項目を再利用します。複数の回答は個別に保持します。
+
+Manual scrolling now stops an ongoing outline navigation animation. When earlier history loads just after you scroll, the extension helps keep the response you were reading in place if the browser and ChatGPT have not already adjusted the scroll position.
+
+本文を手動でスクロールすると、目次からの移動アニメーションが止まります。スクロール直後に過去の履歴が読み込まれた場合は、ブラウザーやChatGPTがスクロール位置を調整していないときに、読んでいた回答の位置ずれを補正します。
+
+The Chrome Web Store ZIP is 62,431 bytes. Release verification passed 94 unit tests and 76 browser tests and matched all 14 packaged files against the sources. See the [SHA-256 checksum](../dist/prompt-outline-navigator-1.7.7-chrome-web-store.zip.sha256).
+
+Chromeウェブストア提出用ZIPは62,431バイトです。単体テスト94件、ブラウザーテスト76件が成功し、ZIP内の14ファイルをソースと照合しました。[SHA-256チェックサム](../dist/prompt-outline-navigator-1.7.7-chrome-web-store.zip.sha256)で確認できます。
+
 ## Version 1.7.6 / ChatGPT入力欄の幅を長文入力中も維持
 
 The ChatGPT composer keeps its width when you paste and scroll a long draft or type while the outline is temporarily shown on hover. The width still adjusts when a pinned panel or a narrower window reduces the available space.
