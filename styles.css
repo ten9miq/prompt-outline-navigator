@@ -569,6 +569,13 @@ body.chatgpt-toc-gemini-wide chat-app.mobile inline-preview:has(.tab-group-conta
 .toc-item.toc-h5 { padding-left: 24px; }
 .toc-item.toc-h6 { padding-left: 30px; }
 
+#chatgpt-toc-sidebar .toc-h1 { --toc-level: 1; }
+#chatgpt-toc-sidebar .toc-h2 { --toc-level: 2; }
+#chatgpt-toc-sidebar .toc-h3 { --toc-level: 3; }
+#chatgpt-toc-sidebar .toc-h4 { --toc-level: 4; }
+#chatgpt-toc-sidebar .toc-h5 { --toc-level: 5; }
+#chatgpt-toc-sidebar .toc-h6 { --toc-level: 6; }
+
 .toc-text {
   display: -webkit-box;
   overflow: hidden;

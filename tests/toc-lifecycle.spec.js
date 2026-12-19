@@ -263,6 +263,80 @@ test('hidden connected responses disappear while virtualized history retains A B
   expect(errors).toEqual([]);
 });
 
+test('hidden thread updates release detached dirty answers and reconcile on return', async ({ page }) => {
+  const errors = await openFixture(page, turn('a', '<h2>Original</h2>'));
+  const retained = await page.evaluate(async () => {
+    const thread = document.getElementById('thread');
+    thread.hidden = true;
+    for (let i = 0; i < 4; i++) {
+      thread.innerHTML = thread.innerHTML;
+      const heading = thread.querySelector('h2');
+      heading.textContent = 'Update ' + i;
+      heading.className = 'updated-' + i;
+      await Promise.resolve();
+      __toc.flushStructureSync();
+    }
+    return [...__toc.dirtyAssistants].filter(element => !element.isConnected).length;
+  });
+  expect(retained).toBe(0);
+  await page.locator('#thread').evaluate(thread => { thread.hidden = false; });
+  await expect(labels(page)).toHaveText(['Update 3']);
+  expect(errors).toEqual([]);
+});
+
+test('a remounted single response reuses its slot when message IDs change, even after virtualization', async ({ page }) => {
+  const entry = turn('a', '<h2>First</h2><h3>Child</h3>').replace('data-id="a"', 'data-id="a" data-message-id="old"');
+  const errors = await openFixture(page, entry + turn('b', '<h2>Other</h2>'));
+  await item(page, 'First').locator('.toc-collapse-icon').click();
+  await page.evaluate(() => { document.querySelector('article').remove(); });
+  await expect.poll(() => page.evaluate(() => __toc.groups[0].assistant === null)).toBe(true);
+  await page.locator('#thread').evaluate((thread, html) => thread.insertAdjacentHTML('afterbegin', html),
+    entry.replace('id="old"', 'id="new"'));
+  await expect.poll(() => page.evaluate(() => __toc.turnKeyToGroup.has('message:new'))).toBe(true);
+  await page.evaluate(() => {
+    const thread = document.getElementById('thread');
+    const next = thread.cloneNode(true);
+    next.querySelector('[data-message-id]').dataset.messageId = 'latest';
+    thread.replaceWith(next);
+  });
+  await expect.poll(() => page.evaluate(() => __toc.turnKeyToGroup.has('message:latest'))).toBe(true);
+  await expect(labels(page)).toHaveText(['First', 'Child', 'Other']);
+  await expect(item(page, 'Child')).toBeHidden();
+  expect(await page.evaluate(() => __toc.turnKeyToGroup.size)).toBe(2);
+  expect(errors).toEqual([]);
+});
+
+test('distinct answers sharing a turn keep separate history across sparse remounts', async ({ page }) => {
+  const answer = (id) => `<div data-message-author-role="assistant" data-id="${id}" data-message-id="${id}"><h2>${id}</h2></div>`;
+  const entries = (ids) => `<article data-turn-key="shared">${ids.map(answer).join('')}</article>`;
+  const errors = await openFixture(page, entries(['A', 'B']));
+  await page.locator('#thread').evaluate((thread, html) => { thread.innerHTML = html; }, entries(['C']));
+  await expect(page.locator('.toc-group')).toHaveCount(3);
+  await page.locator('#thread').evaluate((thread, html) => { thread.innerHTML = html; }, entries(['A', 'B', 'C']));
+  await expect.poll(() => page.evaluate(() => __toc.groups.filter(group => group.assistant?.isConnected).length)).toBe(3);
+  await expect(labels(page)).toHaveText(['A', 'B', 'C']);
+  expect(errors).toEqual([]);
+});
+
+test('bulk heading replacement does not repeatedly copy the old list', async ({ page }) => {
+  const headings = Array.from({ length: 500 }, (_, i) => '<h2>Heading ' + i + '</h2>').join('');
+  const errors = await openFixture(page, turn('bulk', headings));
+  const result = await page.evaluate(async () => {
+    const group = __toc.groups[0];
+    const old = group.headings;
+    let replacements = 0;
+    let list = old;
+    Object.defineProperty(group, 'headings', { get: () => list, set: value => { replacements++; list = value; } });
+    group.assistant.innerHTML = '<h2>Replacement</h2>';
+    await Promise.resolve();
+    return { replacements, released: old.every(h => !__toc.headingToTocItem.has(h) && !__toc.headingToGroup.has(h)) };
+  });
+  expect(result.released).toBe(true);
+  expect(result.replacements).toBeLessThanOrEqual(2);
+  await expect(labels(page)).toHaveText(['Replacement']);
+  expect(errors).toEqual([]);
+});
+
 test('feed sources exclude dialog previews and composer drafts', async ({ page }) => {
   const article = (id, label) => `<article data-message-id="${id}"><div data-message-id="${id}" data-id="${id}"><h2>${label}</h2><p>Body</p></div></article>`;
   const body = article('normal', 'Normal article') + `<div role="dialog">${article('preview', 'Dialog preview')}</div><div data-composer-markdown>${article('draft', 'Composer draft')}</div>`;

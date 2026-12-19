@@ -25,6 +25,15 @@
   };
   const headingKey = (heading) => JSON.stringify([heading.tagName, shared.getOutlineText(heading)]);
 
+  // A message ID can change when ChatGPT remounts a whole turn. Only use
+  // explicit turn identities, never a viewport index or the prompt text.
+  function responseSlot(assistant) {
+    const turn = assistant.closest('[data-turn-id],[data-turn-key]');
+    const id = turn?.getAttribute('data-turn-id');
+    const key = turn?.getAttribute('data-turn-key');
+    return id ? `id:${id}` : key ? `key:${key}` : null;
+  }
+
   const WRITING_REVISION_HIGHLIGHT = 'chatgpt-toc-writing-revision';
   const WRITING_EDITOR = '.writing-block-editor .ProseMirror[contenteditable="true"]';
   const LIVE_REVISION = 'span.text-info';
@@ -359,8 +368,10 @@
       this.conversationObserver?.disconnect();
       const sameConversation = nextSource?.kind === 'conversation' && this.source?.kind === 'conversation' &&
         nextIdentity === this.conversationIdentity;
-      if (sameConversation) this.releaseLiveGroups(nextSource);
-      else this.clearConversation();
+      if (sameConversation) {
+        this.dirtyAssistants.clear();
+        this.releaseLiveGroups(nextSource);
+      } else this.clearConversation();
       this.thread = nextThread;
       this.source = nextSource;
       this.sourcePath = pathname;
@@ -398,18 +409,48 @@
     scanConversation() {
       const tocScrollState = this.captureTocScrollState();
       const responsePairs = this.collectResponsePairs();
-      responsePairs.forEach(({ assistant, prompt, key }, index) => {
-        const group = (key && this.turnKeyToGroup.get(key)) ||
-          this.turnToGroup.get(assistant) ||
-          null;
-        if (group) this.bindGroupToTurn(group, assistant, prompt, key || null);
-        else this.addGroup(assistant, index, prompt, key || null);
-      });
+      this.bindResponsePairs(responsePairs);
       this.rememberLiveGroupDestinations();
       this.updateGroupOrderAndLabels();
       this.updateEmptyState();
       this.restoreTocScrollState(tocScrollState);
       this.invalidateActiveGeometry();
+    }
+
+    bindResponsePairs(pairs) {
+      const useSlots = this.source?.kind === 'conversation' && !this.thread.matches(SELECTORS.geminiHistory);
+      const previous = new Map();
+      const slots = new Set();
+      const ambiguous = new Set();
+      if (useSlots) {
+        for (const group of this.groups) {
+          if (!group.slot) continue;
+          if (previous.has(group.slot)) ambiguous.add(group.slot);
+          previous.set(group.slot, group);
+        }
+      }
+      // Reserve exact matches first. A turn can contain several independent
+      // responses, and a temporarily missing sibling must remain navigable.
+      const matches = pairs.map(({ assistant, key }) => {
+        const group = (key && this.turnKeyToGroup.get(key)) || this.turnToGroup.get(assistant);
+        const slot = useSlots ? responseSlot(assistant) : null;
+        if (slot) {
+          if (slots.has(slot)) ambiguous.add(slot);
+          slots.add(slot);
+        }
+        if (group?.slot) previous.delete(group.slot);
+        return { group, slot };
+      });
+      pairs.forEach(({ assistant, prompt, key }, index) => {
+        let { group, slot } = matches[index];
+        if (!group && slot && !ambiguous.has(slot)) {
+          const candidate = previous.get(slot);
+          if (candidate && !candidate.assistant?.isConnected) group = candidate;
+        }
+        if (group) this.bindGroupToTurn(group, assistant, prompt, key || null);
+        else group = this.addGroup(assistant, index, prompt, key || null);
+        group.slot = slot;
+      });
     }
 
     collectResponsePairs() {
@@ -541,6 +582,11 @@
       clearTimeout(this.structureSyncTimer);
       this.structureSyncTimer = null;
       this.structureSyncRequested = false;
+      // An invisible thread can continue to replace answers without reaching
+      // the normal cleanup at the end of a successful scan.
+      for (const assistant of this.dirtyAssistants) {
+        if (!assistant.isConnected || !this.thread?.contains(assistant)) this.dirtyAssistants.delete(assistant);
+      }
       if (!this.thread?.isConnected) {
         this.syncPageContext();
         return;
@@ -555,19 +601,14 @@
       for (const { turn } of this.groups) if (turn) groupsPerTurn.set(turn, (groupsPerTurn.get(turn) || 0) + 1);
       const pairsByTurn = new Map();
 
-      responsePairs.forEach(({ assistant, prompt, key }, index) => {
+      for (const { assistant, prompt } of responsePairs) {
         const turn = assistant.closest(SELECTORS.conversationTurn);
         if (turn) {
           if (!pairsByTurn.has(turn)) pairsByTurn.set(turn, []);
           pairsByTurn.get(turn).push(prompt);
         }
-        const group = (key && this.turnKeyToGroup.get(key)) ||
-          this.turnToGroup.get(assistant) ||
-          null;
-        if (group) {
-          this.bindGroupToTurn(group, assistant, prompt, key || null);
-        } else this.addGroup(assistant, index, prompt, key || null);
-      });
+      }
+      this.bindResponsePairs(responsePairs);
 
       for (const group of [...this.groups]) {
         if (group.assistant && !liveAssistants.has(group.assistant)) {
@@ -670,9 +711,11 @@
       if (group.assistant && group.assistant !== assistant) this.cacheGroupHeadings(group);
       const previousGroup = assistant ? this.turnToGroup.get(assistant) : null;
       if (previousGroup && previousGroup !== group) {
-        previousGroup.headings
-          .filter((heading) => heading.closest?.(SELECTORS.assistantMessage) === assistant)
-          .forEach((heading) => this.removeHeading(previousGroup, heading));
+        previousGroup.headings = previousGroup.headings.filter((heading) => {
+          if (heading.closest?.(SELECTORS.assistantMessage) !== assistant) return true;
+          this.removeHeading(heading);
+          return false;
+        });
         if (previousGroup.assistant === assistant) previousGroup.assistant = null;
         if (key && previousGroup.key === key) {
           if (this.turnKeyToGroup.get(key) === previousGroup) this.turnKeyToGroup.delete(key);
@@ -760,7 +803,8 @@
     }
 
     removeGroup(group) {
-      group.headings.forEach((heading) => this.removeHeading(group, heading));
+      group.headings.forEach((heading) => this.removeHeading(heading));
+      group.headings = [];
       if (group.prompt) {
         this.detachPrompt(group, group.prompt);
       }
@@ -916,7 +960,7 @@
       const current = shared.collectOutlineTargets(assistant);
       this.restoreCachedHeadingItems(group, current);
       const currentSet = new Set(current);
-      for (const heading of group.headings) if (!currentSet.has(heading)) this.removeHeading(group, heading);
+      for (const heading of group.headings) if (!currentSet.has(heading)) this.removeHeading(heading);
 
       let next = group.content.firstElementChild;
       for (const heading of current) {
@@ -949,7 +993,8 @@
       return item;
     }
 
-    removeHeading(group, heading) {
+    // Callers replace the group's array once per batch, including full removal.
+    removeHeading(heading) {
       if (!shared.isCachedOutlineTarget(heading) && !shared.isTextOutlineTarget(heading)) this.headingObserver?.unobserve(heading);
       const item = this.headingToTocItem.get(heading);
       item?.remove();
@@ -957,7 +1002,6 @@
       this.headingToGroup.delete(heading);
       if (item) this.tocItemToHeading.delete(item);
       this.collapsedHeadings.delete(heading);
-      group.headings = group.headings.filter((candidate) => candidate !== heading);
       if (this.activeHeading === heading) this.setActive(null, this.activeGroup);
     }
 
@@ -986,7 +1030,6 @@
         if (!item.classList.contains(`toc-h${level}`)) {
           item.classList.remove('toc-h1', 'toc-h2', 'toc-h3', 'toc-h4', 'toc-h5', 'toc-h6');
           item.classList.add(`toc-h${level}`);
-          item.style.setProperty('--toc-level', String(level));
         }
         const label = `Go to ${shared.getOutlineText(heading) || heading.tagName}`;
         if (item.getAttribute('aria-label') !== label) item.setAttribute('aria-label', label);

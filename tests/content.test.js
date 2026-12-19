@@ -447,9 +447,7 @@ test('rebinding a remounted assistant clears its stale group and heading ownersh
   const context = {
     turnToGroup: new Map([[assistant, previousGroup]]),
     turnKeyToGroup: new Map([['test:turn-8', previousGroup]]),
-    removeHeading(group, candidate) {
-      group.headings = group.headings.filter((item) => item !== candidate);
-    },
+    removeHeading(candidate) { assert.equal(candidate, heading); },
     setGroupPrompt() {},
     getPromptIndexFromElement: () => 3,
     reconcileAssistantTurn: () => { reconciled += 1; },
